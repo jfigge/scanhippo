@@ -1,0 +1,787 @@
+<title>Level Shifting the MCP2515</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+
+<style>
+/* Palette and faces are inherited from docs/can-window-decoder.html so the two
+   project documents read as a set. The two accents are remapped to the subject:
+   amber is the 5 V domain, green is the 3V3 domain. */
+:root{
+  --ground:#EDF0EC;
+  --surface:#FBFCFA;
+  --surface-2:#E2E8E1;
+  --ink:#191F23;
+  --ink-2:#3C474C;
+  --muted:#5A686D;
+  --rule:#CBD3CC;
+  --rule-strong:#A6B2A8;
+  --v5:#8F620B;
+  --v33:#14684D;
+  --alert:#9E3324;
+  --alert-bg:#F3E3DF;
+  --v5-bg:#F3EBDB;
+  --v33-bg:#DEEBE4;
+
+  --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --f-body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#111517;
+    --surface:#181E20;
+    --surface-2:#222A2C;
+    --ink:#E6EBE7;
+    --ink-2:#C0CAC4;
+    --muted:#8A9A93;
+    --rule:#2A3335;
+    --rule-strong:#3E4A4C;
+    --v5:#E0B24C;
+    --v33:#4FBE93;
+    --alert:#E97A64;
+    --alert-bg:#2E1E1A;
+    --v5-bg:#2A2415;
+    --v33-bg:#12261F;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#111517;
+  --surface:#181E20;
+  --surface-2:#222A2C;
+  --ink:#E6EBE7;
+  --ink-2:#C0CAC4;
+  --muted:#8A9A93;
+  --rule:#2A3335;
+  --rule-strong:#3E4A4C;
+  --v5:#E0B24C;
+  --v33:#4FBE93;
+  --alert:#E97A64;
+  --alert-bg:#2E1E1A;
+  --v5-bg:#2A2415;
+  --v33-bg:#12261F;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--f-body);
+  font-size:17px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:860px;margin:0 auto;padding:56px 28px 120px}
+
+.eyebrow{
+  font-family:var(--f-mono);
+  font-size:11.5px;
+  font-weight:500;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin:0 0 14px;
+}
+h1{
+  font-family:var(--f-display);
+  font-weight:700;
+  font-size:40px;
+  line-height:1.12;
+  letter-spacing:-.02em;
+  margin:0 0 18px;
+  text-wrap:balance;
+}
+.lede{font-size:18.5px;color:var(--ink-2);max-width:62ch;margin:0 0 8px}
+
+h2{
+  font-family:var(--f-display);
+  font-weight:600;
+  font-size:23px;
+  letter-spacing:-.01em;
+  margin:54px 0 4px;
+  text-wrap:balance;
+  display:flex;
+  align-items:baseline;
+  gap:14px;
+}
+h2 .num{
+  font-family:var(--f-mono);
+  font-size:12.5px;
+  font-weight:600;
+  color:var(--v33);
+  letter-spacing:.06em;
+  flex:none;
+  padding-top:2px;
+}
+h2 + .sub{color:var(--muted);font-size:15.5px;margin:0 0 20px 40px;max-width:62ch}
+h3{
+  font-family:var(--f-display);
+  font-weight:600;
+  font-size:16.5px;
+  margin:32px 0 10px;
+}
+p{max-width:66ch;margin:0 0 16px}
+strong{font-weight:600}
+code{
+  font-family:var(--f-mono);
+  font-size:.88em;
+  background:var(--surface-2);
+  padding:1px 5px;
+  border-radius:2px;
+}
+hr{border:0;border-top:1px solid var(--rule);margin:48px 0}
+a{color:var(--v33)}
+
+/* the answer, before the reasoning */
+.answer{
+  background:var(--surface);
+  border:1px solid var(--rule-strong);
+  border-radius:4px;
+  padding:26px 28px;
+  margin:34px 0 8px;
+}
+.answer h4{
+  font-family:var(--f-mono);
+  font-size:11.5px;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin:0 0 16px;
+  font-weight:500;
+}
+.parts{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+.part{
+  font-family:var(--f-mono);
+  font-size:14px;
+  font-weight:500;
+  background:var(--v33-bg);
+  color:var(--v33);
+  border:1px solid var(--v33);
+  border-radius:3px;
+  padding:7px 13px;
+  white-space:nowrap;
+}
+.answer p{font-size:15.5px;margin:0;color:var(--ink-2)}
+
+.tbl-wrap{overflow-x:auto;margin:24px 0;border:1px solid var(--rule);border-radius:3px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{
+  font-family:var(--f-mono);
+  font-size:11px;
+  font-weight:600;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+  color:var(--muted);
+  text-align:left;
+  padding:11px 14px;
+  border-bottom:1px solid var(--rule-strong);
+  white-space:nowrap;
+}
+td{
+  padding:10px 14px;
+  border-bottom:1px solid var(--rule);
+  vertical-align:top;
+  font-variant-numeric:tabular-nums;
+}
+tbody tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);font-size:13.5px;white-space:nowrap}
+td.pin{font-family:var(--f-mono);font-size:13.5px;font-weight:500;white-space:nowrap}
+.yes{color:var(--alert);font-weight:600}
+.no{color:var(--muted)}
+.ok{color:var(--v33);font-weight:600}
+.v5{color:var(--v5);font-weight:600}
+
+.note{
+  background:var(--surface);
+  border-left:3px solid var(--v33);
+  border-radius:0 3px 3px 0;
+  padding:18px 22px;
+  margin:26px 0;
+}
+.note.warn{border-left-color:var(--alert);background:var(--alert-bg)}
+.note.key{border-left-color:var(--v5);background:var(--v5-bg)}
+.note.good{border-left-color:var(--v33);background:var(--v33-bg)}
+.note h4{
+  font-family:var(--f-mono);
+  font-size:11px;
+  letter-spacing:.13em;
+  text-transform:uppercase;
+  margin:0 0 9px;
+  color:var(--v33);
+  font-weight:600;
+}
+.note.warn h4{color:var(--alert)}
+.note.key h4{color:var(--v5)}
+.note p{font-size:15.5px;line-height:1.6;margin:0 0 12px;max-width:64ch}
+.note p:last-child{margin-bottom:0}
+
+figure{margin:34px 0;padding:0}
+figure svg{display:block;width:100%;max-width:100%;height:auto;color:var(--ink-2)}
+.fig-frame{
+  background:var(--surface);
+  border:1px solid var(--rule);
+  border-radius:3px;
+  padding:20px 18px 8px;
+  overflow-x:auto;
+}
+figcaption{
+  font-size:14px;
+  color:var(--muted);
+  margin-top:12px;
+  max-width:66ch;
+  line-height:1.55;
+}
+figcaption b{color:var(--ink-2);font-weight:600}
+
+.calc{
+  font-family:var(--f-mono);
+  font-size:13.5px;
+  line-height:1.85;
+  background:var(--surface);
+  border:1px solid var(--rule);
+  border-radius:3px;
+  padding:18px 20px;
+  margin:22px 0;
+  overflow-x:auto;
+  white-space:pre;
+  color:var(--ink-2);
+  font-variant-numeric:tabular-nums;
+}
+.calc b{color:var(--ink);font-weight:600}
+
+ul{max-width:66ch;padding-left:22px;margin:0 0 16px}
+li{margin-bottom:9px}
+
+footer{
+  margin-top:70px;
+  padding-top:24px;
+  border-top:1px solid var(--rule);
+  font-size:13.5px;
+  color:var(--muted);
+}
+footer a{color:var(--muted)}
+</style>
+
+<div class="wrap">
+
+<p class="eyebrow">scanhippo · hardware note · 30 Aug 2026</p>
+<h1>Level Shifting the MCP2515</h1>
+<p class="lede">Two of the five SPI-side wires between the MCP2515 module and the Nano ESP32 run the wrong way through a voltage boundary. Here is what to put in them, and the one number that decides the values.</p>
+
+<div class="answer">
+  <h4>The parts, if you only want the parts</h4>
+  <div class="parts">
+    <span class="part">2 × 5.6 kΩ  1%</span>
+    <span class="part">2 × 10 kΩ  1%</span>
+    <span class="part">1 × 56 pF  C0G</span>
+  </div>
+  <p>One 5.6 kΩ / 10 kΩ divider on <strong>SO → D12</strong> and another on <strong>INT → D2</strong>. The 56 pF sits across the 5.6 kΩ on the SO line only — without it the SPI clock has to come down from 10 MHz to about 3 MHz, and §4 is the arithmetic for why.</p>
+</div>
+
+<hr>
+
+<h2><span class="num">01</span> Which wires cross the boundary</h2>
+<p class="sub">Only outputs of the 5 V part matter. Three of the five SPI lines are driven by the ESP32 and are somebody else's problem — though not <em>no</em> problem, which §8 comes back to.</p>
+
+<p>The ESP32-S3 is not 5 V tolerant. Its absolute maximum on any GPIO is V<sub>DD</sub> + 0.3 V = <strong>3.6 V</strong>, and there is no clamp inside the part that makes 5 V survivable. So every wire where the MCP2515 drives and the ESP32 listens needs attenuating, and every wire in the other direction does not.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 300" role="img" aria-label="Five SPI signals between the MCP2515 and the ESP32. SO and INT are driven by the 5 volt MCP2515 into the ESP32 and need attenuation; SI, SCK and CS are driven by the ESP32 into the MCP2515 and do not.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" orient="auto">
+          <polygon points="0,0 10,4 0,8" fill="currentColor"></polygon>
+        </marker>
+        <marker id="ar5" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" orient="auto">
+          <polygon points="0,0 10,4 0,8" fill="#8F620B"></polygon>
+        </marker>
+      </defs>
+
+      <rect x="16" y="40" width="176" height="230" rx="4" fill="none" stroke="#8F620B" stroke-width="1.5"></rect>
+      <text x="104" y="28" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="600" fill="#8F620B">5 V DOMAIN</text>
+      <text x="104" y="70" text-anchor="middle" font-family="Archivo, sans-serif" font-size="15" font-weight="600" fill="currentColor">MCP2515</text>
+      <text x="104" y="90" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">V_DD = 5.0 V</text>
+
+      <rect x="528" y="40" width="176" height="230" rx="4" fill="none" stroke="#14684D" stroke-width="1.5"></rect>
+      <text x="616" y="28" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="600" fill="#14684D">3V3 DOMAIN</text>
+      <text x="616" y="70" text-anchor="middle" font-family="Archivo, sans-serif" font-size="15" font-weight="600" fill="currentColor">Nano ESP32</text>
+      <text x="616" y="90" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">abs max 3.6 V</text>
+
+      <line x1="360" y1="112" x2="360" y2="286" stroke="currentColor" stroke-width="1" stroke-dasharray="3 4" opacity="0.45"></line>
+
+      <text x="200" y="128" font-family="IBM Plex Mono, monospace" font-size="12" fill="#8F620B" font-weight="600">SO</text>
+      <line x1="240" y1="124" x2="520" y2="124" stroke="#8F620B" stroke-width="2" marker-end="url(#ar5)"></line>
+      <text x="380" y="117" font-family="IBM Plex Mono, monospace" font-size="11" fill="#8F620B">5 V out · 10 MHz · D12</text>
+
+      <text x="200" y="164" font-family="IBM Plex Mono, monospace" font-size="12" fill="#8F620B" font-weight="600">INT</text>
+      <line x1="240" y1="160" x2="520" y2="160" stroke="#8F620B" stroke-width="2" marker-end="url(#ar5)"></line>
+      <text x="380" y="153" font-family="IBM Plex Mono, monospace" font-size="11" fill="#8F620B">5 V out · static level · D2</text>
+
+      <text x="200" y="204" font-family="IBM Plex Mono, monospace" font-size="12" fill="currentColor">SI</text>
+      <line x1="520" y1="200" x2="240" y2="200" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)" opacity="0.6"></line>
+      <text x="200" y="234" font-family="IBM Plex Mono, monospace" font-size="12" fill="currentColor">SCK</text>
+      <line x1="520" y1="230" x2="240" y2="230" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)" opacity="0.6"></line>
+      <text x="200" y="264" font-family="IBM Plex Mono, monospace" font-size="12" fill="currentColor">CS</text>
+      <line x1="520" y1="260" x2="240" y2="260" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)" opacity="0.6"></line>
+      <text x="380" y="283" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor" opacity="0.75">3V3 out — no attenuation needed</text>
+    </svg>
+  </div>
+  <figcaption><b>Two wires, not five.</b> Direction is the whole test: only where the 5 V part drives does the ESP32 see a voltage it cannot take. The three lines running right to left are safe from the ESP32's point of view — but they are not in spec from the MCP2515's, which is §8.</figcaption>
+</figure>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>MCP2515 pin</th><th>Direction</th><th>ESP32 pin</th><th>Attenuate?</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td class="pin">SO (MISO)</td><td class="n">out →</td><td class="pin">D12</td><td class="yes">Yes</td><td>5 V swing into a 3.6 V max pin, at 10 MHz</td></tr>
+    <tr><td class="pin">INT</td><td class="n">out →</td><td class="pin">D2</td><td class="yes">Yes</td><td>5 V swing; timing irrelevant, it is polled</td></tr>
+    <tr><td class="pin">SI (MOSI)</td><td class="n">← in</td><td class="pin">D11</td><td class="no">No</td><td>ESP32 drives; see §8</td></tr>
+    <tr><td class="pin">SCK</td><td class="n">← in</td><td class="pin">D13</td><td class="no">No</td><td>ESP32 drives; see §8</td></tr>
+    <tr><td class="pin">CS</td><td class="n">← in</td><td class="pin">D10</td><td class="no">No</td><td>ESP32 drives; see §8</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2><span class="num">02</span> What the source pins can actually drive</h2>
+<p class="sub">This is the number that sets the resistor values, and it is much smaller than you would guess.</p>
+
+<p>A divider is a load on whatever drives it, so the first question is how much current the MCP2515 can source and still be guaranteed to look like a logic high. The datasheet is unusually stingy here, and the two pins are not the same:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Parameter</th><th>Spec</th><th>At</th><th>Source</th></tr></thead>
+  <tbody>
+    <tr><td>MCP2515 <b>SO</b> V<sub>OH</sub></td><td class="n">V<sub>DD</sub> − 0.5 V</td><td class="n v5">I<sub>OH</sub> = −400 µA</td><td>DS20001801K Table 13-1</td></tr>
+    <tr><td>MCP2515 <b>INT</b> V<sub>OH</sub></td><td class="n">V<sub>DD</sub> − 0.7 V</td><td class="n">I<sub>OH</sub> = −1.0 mA</td><td>same</td></tr>
+    <tr><td>MCP2515 SO V<sub>OL</sub></td><td class="n">0.6 V</td><td class="n">I<sub>OL</sub> = +2.1 mA</td><td>same</td></tr>
+    <tr><td>ESP32-S3 V<sub>IH</sub> min</td><td class="n">0.75 × V<sub>DD</sub> = 2.475 V</td><td class="n">V<sub>DD</sub> = 3.3 V</td><td>ESP32-S3 datasheet</td></tr>
+    <tr><td>ESP32-S3 V<sub>IL</sub> max</td><td class="n">0.25 × V<sub>DD</sub> = 0.825 V</td><td class="n">V<sub>DD</sub> = 3.3 V</td><td>same</td></tr>
+    <tr><td>ESP32-S3 absolute max</td><td class="n">V<sub>DD</sub> + 0.3 = 3.6 V</td><td class="n">—</td><td>same</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note key">
+  <h4>The constraint</h4>
+  <p><strong>400 µA.</strong> That is all the SO pin is guaranteed to source while still holding V<sub>DD</sub> − 0.5 V. Past it the datasheet says nothing, and the output droops by an amount nobody has characterised. Every resistor value below is chosen to stay inside that budget — which forces the divider high-impedance, which is exactly what causes the speed problem in §4.</p>
+  <p>Note also that a divider drawing 400 µA is only 1/5 of what an ATmega or a 74HC part would happily supply. Reaching for the usual 1 kΩ / 2 kΩ pair here would load SO to 1.7 mA, more than four times its spec point.</p>
+</div>
+
+<h2><span class="num">03</span> The divider</h2>
+<p class="sub">5.6 kΩ in series, 10 kΩ to ground. Same pair on both lines.</p>
+
+<div class="calc">R1 = 5.6 kΩ (series)     R2 = 10 kΩ (shunt to GND)
+
+ratio      = R2 / (R1 + R2) = 10000 / 15600     = <b>0.6410</b>
+current    = 5.00 V / 15.6 kΩ                    = <b>320.5 µA</b>   (SO budget 400 µA  ✓)
+dissipation = I²R₁ = (320.5 µA)² × 5.6 kΩ        = 575 nW      (any 1/16 W part)</div>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Condition</th><th>Input</th><th>Output</th><th>Margin</th></tr></thead>
+  <tbody>
+    <tr><td>5 V rail nominal</td><td class="n">5.00 V</td><td class="n">3.205 V</td><td class="n ok">0.395 V under abs max</td></tr>
+    <tr><td>5 V rail at USB maximum</td><td class="n">5.25 V</td><td class="n">3.365 V</td><td class="n ok">0.235 V under abs max</td></tr>
+    <tr><td>SO at worst-case V<sub>OH</sub></td><td class="n">4.50 V</td><td class="n">2.885 V</td><td class="n ok">0.410 V over V<sub>IH</sub></td></tr>
+    <tr><td>INT at worst-case V<sub>OH</sub></td><td class="n">4.30 V</td><td class="n">2.756 V</td><td class="n ok">0.281 V over V<sub>IH</sub></td></tr>
+    <tr><td>Either pin low</td><td class="n">0.60 V</td><td class="n">0.385 V</td><td class="n ok">0.440 V under V<sub>IL</sub></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>Why 1% and not the 5% ones in the drawer</h3>
+<p>The window between "reliably a logic high" and "over absolute maximum" is 1.125 V wide, and the divider has to sit inside it across both resistor tolerances and a 4.30–5.25 V input range at once. Stacking the tolerances worst-case in each direction:</p>
+
+<div class="calc">          ratio range        V max (5.25 V in)      V min (4.30 V in)
+1%        0.6364 … 0.6456    3.389 V  <b>+0.211 V</b> to max   2.737 V  <b>+0.262 V</b> over V_IH
+5%        0.6177 … 0.6637    3.485 V  <b>+0.115 V</b> to max   2.656 V  <b>+0.181 V</b> over V_IH</div>
+
+<p>5% parts still pass on paper. They pass with 115 mV of headroom against a hard destruction limit, on a breadboard, with a 5 V rail whose actual value you have not measured. 1% metal film costs the same and turns that into 211 mV. Use 1%.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 400" role="img" aria-label="Schematic of two resistor dividers. The SO line uses a 5.6 kilohm series resistor with a 56 picofarad capacitor across it and a 10 kilohm resistor to ground, feeding ESP32 pin D12. The INT line uses the same resistors with no capacitor, feeding pin D2.">
+      <g stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="square">
+
+        <!-- ============ channel A : SO ============ -->
+        <line x1="118" y1="80" x2="176" y2="80"></line>
+        <rect x="176" y="70" width="60" height="20" fill="none"></rect>
+        <line x1="236" y1="80" x2="330" y2="80"></line>
+        <line x1="330" y1="80" x2="470" y2="80"></line>
+
+        <!-- compensation cap across R1 -->
+        <line x1="176" y1="80" x2="176" y2="40"></line>
+        <line x1="176" y1="40" x2="198" y2="40"></line>
+        <line x1="198" y1="28" x2="198" y2="52"></line>
+        <line x1="214" y1="28" x2="214" y2="52"></line>
+        <line x1="214" y1="40" x2="236" y2="40"></line>
+        <line x1="236" y1="40" x2="236" y2="80"></line>
+
+        <!-- shunt leg -->
+        <line x1="330" y1="80" x2="330" y2="122"></line>
+        <rect x="320" y="122" width="20" height="60" fill="none"></rect>
+        <line x1="330" y1="182" x2="330" y2="212"></line>
+        <line x1="312" y1="212" x2="348" y2="212"></line>
+        <line x1="319" y1="220" x2="341" y2="220"></line>
+        <line x1="326" y1="228" x2="334" y2="228"></line>
+
+        <!-- ============ channel B : INT ============ -->
+        <line x1="118" y1="272" x2="176" y2="272"></line>
+        <rect x="176" y="262" width="60" height="20" fill="none"></rect>
+        <line x1="236" y1="272" x2="330" y2="272"></line>
+        <line x1="330" y1="272" x2="470" y2="272"></line>
+
+        <line x1="330" y1="272" x2="330" y2="314"></line>
+        <rect x="320" y="314" width="20" height="60" fill="none"></rect>
+        <line x1="330" y1="374" x2="330" y2="382"></line>
+        <line x1="312" y1="382" x2="348" y2="382"></line>
+        <line x1="319" y1="390" x2="341" y2="390"></line>
+        <line x1="326" y1="398" x2="334" y2="398"></line>
+      </g>
+
+      <!-- junction dots -->
+      <circle cx="176" cy="80" r="3.4" fill="currentColor"></circle>
+      <circle cx="236" cy="80" r="3.4" fill="currentColor"></circle>
+      <circle cx="330" cy="80" r="3.4" fill="currentColor"></circle>
+      <circle cx="330" cy="272" r="3.4" fill="currentColor"></circle>
+
+      <!-- labels : channel A -->
+      <text x="112" y="84" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#8F620B">SO</text>
+      <text x="112" y="99" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#8F620B">5.00 V</text>
+      <text x="476" y="84" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#14684D">D12</text>
+      <text x="476" y="99" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#14684D">3.205 V</text>
+      <text x="206" y="105" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">R1  5.6 kΩ</text>
+      <text x="206" y="19" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">C1  56 pF</text>
+      <text x="356" y="150" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">R2  10 kΩ</text>
+      <text x="356" y="166" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">320 µA</text>
+
+      <!-- labels : channel B -->
+      <text x="112" y="276" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#8F620B">INT</text>
+      <text x="112" y="291" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#8F620B">5.00 V</text>
+      <text x="476" y="276" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#14684D">D2</text>
+      <text x="476" y="291" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#14684D">3.205 V</text>
+      <text x="206" y="297" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">R3  5.6 kΩ</text>
+      <text x="356" y="342" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">R4  10 kΩ</text>
+      <text x="356" y="358" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">no capacitor</text>
+    </svg>
+  </div>
+  <figcaption><b>Both channels.</b> Identical resistors; the SO line alone carries C1, because it alone has a deadline. The INT line is a level the firmware polls, so its 90 ns rise is invisible.</figcaption>
+</figure>
+
+<h2><span class="num">04</span> The settling problem</h2>
+<p class="sub">Where a plain divider quietly stops working, and the number that gives it away.</p>
+
+<p>The library sets the SPI clock in seven places, and all seven say the same thing:</p>
+
+<div class="calc">mcp_can.cpp:35   mcpSPI-&gt;beginTransaction(SPISettings(<b>10000000</b>, MSBFIRST, SPI_MODE0));</div>
+
+<p>10 MHz, mode 0. The MCP2515 puts a bit on SO after one clock edge and the ESP32 samples it on the next, so the level has <strong>half a bit period — 50 ns</strong> — to get from wherever it was to past V<sub>IH</sub>. The divider's Thévenin resistance and the stray capacitance of the pin, the jumper and the breadboard row form a low-pass filter directly in that path:</p>
+
+<div class="calc">R_th  = R1 ∥ R2 = 5.6k ∥ 10k = <b>3590 Ω</b>
+τ     = R_th × C_load
+t→V_IH = −ln(1 − 2.475 / 3.205) × τ = <b>1.479 τ</b></div>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>C<sub>load</sub></th><th>τ</th><th>t → V<sub>IH</sub></th><th>Max SPI clock</th><th>10 MHz?</th></tr></thead>
+  <tbody>
+    <tr><td class="n">15 pF</td><td class="n">53.8 ns</td><td class="n">79.7 ns</td><td class="n">6.28 MHz</td><td class="yes">no</td></tr>
+    <tr><td class="n">20 pF</td><td class="n">71.8 ns</td><td class="n">106.2 ns</td><td class="n">4.71 MHz</td><td class="yes">no</td></tr>
+    <tr><td class="n">30 pF</td><td class="n">107.7 ns</td><td class="n">159.3 ns</td><td class="n">3.14 MHz</td><td class="yes">no</td></tr>
+    <tr><td class="n">40 pF</td><td class="n">143.6 ns</td><td class="n">212.4 ns</td><td class="n">2.35 MHz</td><td class="yes">no</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>A breadboard with jumper wires lands somewhere around 25–35 pF once the pin's own 3–5 pF, the row-to-row coupling and the wire are added up. So the honest reading is that a bare 5.6 k / 10 k divider on MISO is <strong>three times too slow</strong> for the clock the library uses — and it will not fail cleanly. It will read plausible-looking rubbish out of the MCP2515's registers, which presents as an init failure or as frames with corrupted data bytes.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 300" role="img" aria-label="Rising edge at the ESP32 pin. The uncompensated divider crosses the 2.475 volt input threshold at 159 nanoseconds, long after the SPI sample point at 50 nanoseconds. The compensated divider crosses within a few nanoseconds.">
+      <!-- axes -->
+      <g stroke="currentColor" stroke-width="1" opacity="0.5">
+        <line x1="70" y1="250" x2="690" y2="250"></line>
+        <line x1="70" y1="250" x2="70" y2="36"></line>
+      </g>
+      <g stroke="currentColor" stroke-width="1" opacity="0.28">
+        <line x1="192" y1="250" x2="192" y2="40"></line>
+        <line x1="314" y1="250" x2="314" y2="40"></line>
+        <line x1="436" y1="250" x2="436" y2="40"></line>
+        <line x1="558" y1="250" x2="558" y2="40"></line>
+      </g>
+      <g font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.75" text-anchor="middle">
+        <text x="70" y="267">0</text>
+        <text x="192" y="267">50</text>
+        <text x="314" y="267">100</text>
+        <text x="436" y="267">150</text>
+        <text x="558" y="267">200</text>
+        <text x="680" y="267">250 ns</text>
+      </g>
+
+      <!-- V_IH threshold -->
+      <line x1="70" y1="97.1" x2="690" y2="97.1" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.65"></line>
+      <text x="694" y="101" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">V_IH</text>
+      <text x="66" y="101" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">2.475</text>
+      <text x="66" y="56" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">3.205</text>
+      <text x="66" y="254" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">0 V</text>
+
+      <!-- sample point -->
+      <line x1="192" y1="30" x2="192" y2="250" stroke="#9E3324" stroke-width="1.6"></line>
+      <text x="198" y="30" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#9E3324">SPI samples here — 50 ns</text>
+
+      <!-- compensated -->
+      <polyline fill="none" stroke="#14684D" stroke-width="2.2" points="70.0,250.0 70.0,48.9 82.2,49.0 106.6,49.3 143.2,49.7 192.0,50.1 253.0,50.5 314.0,50.8 436.0,51.3 558.0,51.6 680.0,51.7"></polyline>
+      <text x="360" y="42" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#14684D">with C1 — arrives before the clock does</text>
+
+      <!-- uncompensated -->
+      <polyline fill="none" stroke="#8F620B" stroke-width="2.2" points="70.0,250.0 82.2,241.0 94.4,232.4 106.6,224.3 118.8,216.5 131.0,209.0 143.2,201.9 155.4,195.1 167.6,188.6 179.8,182.4 192.0,176.5 204.2,170.8 216.4,165.4 228.6,160.3 240.8,155.4 253.0,150.7 265.2,146.2 277.4,142.0 289.6,137.9 301.8,134.0 314.0,130.3 326.2,126.7 338.4,123.3 350.6,120.1 362.8,117.0 375.0,114.1 387.2,111.2 399.4,108.6 411.6,106.0 423.8,103.6 436.0,101.2 448.2,99.0 460.4,96.9 472.6,94.8 484.8,92.9 497.0,91.0 509.2,89.3 521.4,87.6 533.6,86.0 545.8,84.4 558.0,83.0 570.2,81.6 582.4,80.2 594.6,78.9 606.8,77.7 619.0,76.5 631.2,75.4 643.4,74.4 655.6,73.4 667.8,72.4 680.0,71.5"></polyline>
+      <circle cx="458.7" cy="97.1" r="4" fill="#8F620B"></circle>
+      <text x="468" y="119" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#8F620B">bare divider</text>
+      <text x="468" y="134" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#8F620B">reaches V_IH at 159 ns</text>
+    </svg>
+  </div>
+  <figcaption><b>The edge misses its own clock.</b> With 30 pF of load the bare divider is still 700 mV below threshold when the ESP32 latches the bit. The compensated divider is a step, not an exponential, so the deadline stops mattering.</figcaption>
+</figure>
+
+<h2><span class="num">05</span> The compensation capacitor</h2>
+<p class="sub">The fix is the same one a scope probe uses, and it costs one part.</p>
+
+<p>Put a capacitor across R1 and the divider stops being purely resistive. At DC the resistors set the ratio; at high frequency the two capacitors do. Make the two ratios equal and the division becomes frequency-independent — the RC pole and its matching zero cancel, and the output is a scaled copy of the input with no exponential tail at all.</p>
+
+<div class="calc">condition   R1 × C1 = R2 × C_load
+C1          = C_load × R2 / R1 = 30 pF × 10000 / 5600 = <b>53.6 pF</b>  →  <b>56 pF</b> (E12)
+
+capacitive ratio  56 / (56 + 30)   = 0.6512
+resistive  ratio  10000 / 15600    = 0.6410       <b>+1.6 % overcompensated</b>
+fast-edge peak at a 5.25 V rail    = <b>3.419 V</b>   (0.181 V under abs max)</div>
+
+<p>56 pF slightly overshoots the ideal, which is the direction to err: an overcompensated divider has a fast edge that settles <em>down</em> to the DC value, while an undercompensated one keeps the slow tail you were trying to remove. The 1.6 % overshoot puts the peak at 3.42 V on a high rail — still 181 mV inside absolute maximum.</p>
+
+<div class="note">
+  <h4>C0G, not X7R</h4>
+  <p>The compensation is a ratio, so the capacitor has to actually be the value printed on it. X7R ceramics lose a large fraction of their capacitance under DC bias and drift further with temperature; a 56 pF X7R sitting at 5 V may behave like 40 pF, which under-compensates the divider and hands back the slow tail. C0G/NP0 is ±30 ppm/°C and essentially bias-independent. At 56 pF it is also cheap and universally stocked — there is no reason to use anything else.</p>
+</div>
+
+<div class="note warn">
+  <h4>If you would rather not fit the capacitor</h4>
+  <p>Then slow the SPI clock down. The library hard-codes 10 MHz in seven places, so this means editing <code>mcp_can.cpp</code> or supplying your own SPI wrapper — and at 30 pF the bare divider tops out near <strong>3.1 MHz</strong>, so pick 2 MHz for margin. The whole project's CAN traffic is a few hundred bytes a second; nothing here needs 10 MHz. This is a perfectly reasonable choice, it is just a software change rather than a five-cent part.</p>
+</div>
+
+<h2><span class="num">06</span> What happens when it goes wrong</h2>
+<p class="sub">Nominal rows are the easy half. These are the ones that decide whether a mistake costs a resistor or a board.</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Condition</th><th>At the ESP32 pin</th><th>Outcome</th></tr></thead>
+  <tbody>
+    <tr><td>SO high, nominal</td><td class="n">3.205 V</td><td class="ok">Reads high, 0.40 V under abs max</td></tr>
+    <tr><td>SO low, nominal</td><td class="n">0.385 V</td><td class="ok">Reads low, 0.44 V under V<sub>IL</sub></td></tr>
+    <tr><td>SO high, V<sub>OH</sub> at spec floor</td><td class="n">2.885 V</td><td class="ok">Still reads high, 0.41 V of margin</td></tr>
+    <tr><td>Line stuck at 5 V (SO shorted to rail)</td><td class="n">3.205 V</td><td class="ok">No damage. SPI reads <code>0xFF</code>, library reports init failure</td></tr>
+    <tr><td>Line stuck at 0 V</td><td class="n">0 V</td><td class="ok">No damage. SPI reads <code>0x00</code>, library reports init failure</td></tr>
+    <tr><td><b>R2 open</b> (bad joint, leg not in the row)</td><td class="n">clamps at 3.6 V</td><td class="ok">ESD diode conducts 250 µA — survivable, because R1 limits it. <b>This is what the series resistor buys you.</b></td></tr>
+    <tr><td><b>R1 shorted</b> (leg bridging the gap)</td><td class="n">5 V through ~0 Ω</td><td class="yes">Destroys the pin. Nothing limits the ESD diode current</td></tr>
+    <tr><td>ESP32 unpowered, 5 V rail live</td><td class="n">clamps at ~0.7 V</td><td class="ok">698 µA back-fed into the 3V3 rail via the ESD diode. Not damaging, but the ESP32 is partly powered through its own protection — do not leave it like this</td></tr>
+    <tr><td>MCP2515 unpowered, ESP32 live</td><td class="n">≈ 0 V</td><td class="ok">Reads low. Safe in both directions</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>The row worth internalising is <strong>R2 open</strong>. A direct wire from a 5 V output to the ESP32 has nothing between the fault and the die. With R1 in place, the same mistake becomes a 250 µA trickle into a clamp rated for tens of milliamps. The divider is protection as much as it is attenuation, and that is the argument for fitting it even on the slow INT line where the ratio barely matters.</p>
+
+<h2><span class="num">07</span> Bill of materials</h2>
+<p class="sub">Five parts. All through-hole, all breadboard-friendly.</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Ref</th><th>Value</th><th>Part number</th><th>Note</th></tr></thead>
+  <tbody>
+    <tr><td class="pin">R1, R3</td><td class="n">5.6 kΩ 1% 1/4 W</td><td class="n">Yageo MFR-25FBF52-5K6</td><td>Metal film. Series element on SO and INT</td></tr>
+    <tr><td class="pin">R2, R4</td><td class="n">10 kΩ 1% 1/4 W</td><td class="n">Yageo MFR-25FBF52-10K</td><td>Shunt to ground</td></tr>
+    <tr><td class="pin">C1</td><td class="n">56 pF C0G 50 V</td><td class="n">Vishay K560J15C0GF5TL2</td><td>Across R1, SO line only. <b>C0G is not optional</b> — see §5</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Two notes on substitutions. 4.7 kΩ / 8.2 kΩ works equally well and shifts the current to 388 µA, still inside budget — recompute C1 as 52 pF and fit 47 pF. Do <em>not</em> reach for the reflex 1 kΩ / 2 kΩ pair: it is fast enough without a capacitor, but it loads SO to 1.7 mA against a 400 µA specification, and the resulting V<sub>OH</sub> droop is not characterised anywhere you can check.</p>
+
+<h2><span class="num">08</span> Where this design is weak</h2>
+<p class="sub">It is five parts solving a problem that a wire could solve, and it leaves the other three SPI lines out of spec.</p>
+
+<h3>The compensation depends on a number you cannot measure</h3>
+<p>C1 = 53.6 pF is derived from an <em>estimated</em> 30 pF of load. Breadboard capacitance varies with wire length and routing, and nothing in this design tells you when the estimate is wrong. If MISO misbehaves, put a scope on D12 and look at the rising edge: a slow tail means undercompensated, so go up a value; a sharp spike that decays means overcompensated, so go down.</p>
+
+<h3>The other three lines are already out of spec — today, before any of this</h3>
+<p>You said you were not worried about the ESP32 → MCP2515 direction, and this is not a reason to change that. But it is worth knowing what the numbers actually say, because it changes which fix is the better one:</p>
+
+<div class="calc">MCP2515 input band on SCK / CS / SI, at V_DD = 5.0 V
+   V_IL max = 0.4 × V_DD = <b>2.00 V</b>     below this, guaranteed LOW
+   V_IH min = 0.7 × V_DD = <b>3.50 V</b>     above this, guaranteed HIGH
+   indeterminate band    = <b>1.50 V wide</b>
+
+ESP32-S3 typical drive       3.30 V   0.20 V short of V_IH   87% across the band
+ESP32-S3 V_OH <b>minimum</b>        2.64 V   0.86 V short of V_IH   <b>43% across the band</b></div>
+
+<p>The MCP2515 is not guaranteed to read the ESP32's logic high at all, and the worst case is worse than it first looks: at the ESP32's <em>guaranteed</em> 2.64 V the signal sits below the middle of the indeterminate band — nearer a valid LOW than a valid HIGH. It works on your bench because a typical ESP32 drives close to 3.3 V and a typical MCP2515 switches below its 3.5 V limit. That is the gap between typical and worst-case parts, not anything either datasheet promises, and it is the first thing to go when the cabin gets hot or a module gets swapped.</p>
+
+<h3>A pin parked in that band also draws current — continuously</h3>
+
+<p>The input is a CMOS buffer: a PMOS to V<sub>DD</sub> and an NMOS to ground, gates tied together. Drive it to a rail and exactly one transistor conducts, so the static current is the 1 µA of leakage the datasheet quotes. Drive it to 3.3 V and <strong>both conduct at once</strong>, opening a resistive path straight from the 5 V rail to ground through the input stage. The PMOS does not switch off until roughly V<sub>DD</sub> − |V<sub>TP</sub>| ≈ 4.1 V, so at 3.3 V it still has around 0.8 V of gate overdrive while the NMOS is hard on with 2.5 V.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 290" role="img" aria-label="A CMOS input buffer driven to 3.3 volts. The PMOS to the 5 volt rail and the NMOS to ground both conduct at once, opening a shoot-through current path from supply to ground through the input stage.">
+      <g stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="square">
+        <line x1="250" y1="50" x2="470" y2="50"></line>
+        <line x1="316" y1="50" x2="316" y2="78"></line>
+
+        <line x1="272" y1="72" x2="272" y2="112"></line>
+        <line x1="286" y1="72" x2="286" y2="112"></line>
+        <line x1="286" y1="78" x2="316" y2="78"></line>
+        <line x1="286" y1="106" x2="316" y2="106"></line>
+        <line x1="316" y1="106" x2="316" y2="174"></line>
+        <line x1="250" y1="92" x2="258" y2="92"></line>
+        <line x1="268" y1="92" x2="272" y2="92"></line>
+
+        <line x1="272" y1="168" x2="272" y2="208"></line>
+        <line x1="286" y1="168" x2="286" y2="208"></line>
+        <line x1="286" y1="174" x2="316" y2="174"></line>
+        <line x1="286" y1="202" x2="316" y2="202"></line>
+        <line x1="316" y1="202" x2="316" y2="236"></line>
+        <line x1="250" y1="188" x2="272" y2="188"></line>
+
+        <line x1="298" y1="236" x2="334" y2="236"></line>
+        <line x1="305" y1="244" x2="327" y2="244"></line>
+        <line x1="312" y1="252" x2="320" y2="252"></line>
+
+        <line x1="140" y1="140" x2="250" y2="140"></line>
+        <line x1="250" y1="92" x2="250" y2="188"></line>
+        <line x1="316" y1="140" x2="424" y2="140"></line>
+      </g>
+      <circle cx="263" cy="92" r="5" fill="none" stroke="currentColor" stroke-width="1.6"></circle>
+      <circle cx="250" cy="140" r="3.4" fill="currentColor"></circle>
+      <circle cx="316" cy="140" r="3.4" fill="currentColor"></circle>
+
+      <text x="474" y="54" font-family="IBM Plex Mono, monospace" font-size="11.5" font-weight="600" fill="#8F620B">V_DD  5 V</text>
+      <text x="134" y="144" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#14684D">3.30 V</text>
+      <text x="134" y="160" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.72">from ESP32</text>
+      <text x="200" y="92" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">PMOS</text>
+      <text x="200" y="188" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">NMOS</text>
+      <text x="430" y="130" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">to internal logic —</text>
+      <text x="430" y="146" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.8">level indeterminate</text>
+
+      <text x="344" y="88" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#9E3324">still ON, 0.8 V overdrive</text>
+      <text x="344" y="212" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#9E3324">hard ON, 2.5 V overdrive</text>
+
+      <defs>
+        <marker id="arRed" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" orient="auto">
+          <polygon points="0,0 10,4 0,8" fill="#9E3324"></polygon>
+        </marker>
+      </defs>
+      <line x1="600" y1="72" x2="600" y2="228" stroke="#9E3324" stroke-width="2.6" marker-end="url(#arRed)"></line>
+      <text x="612" y="140" font-family="IBM Plex Mono, monospace" font-size="11.5" font-weight="600" fill="#9E3324">shoot-through</text>
+      <text x="612" y="157" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#9E3324">est. 0.5 – 2 mA</text>
+      <text x="612" y="60" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">out of the 5 V rail,</text>
+      <text x="612" y="245" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">not out of the ESP32</text>
+    </svg>
+  </div>
+  <figcaption><b>Where the extra current actually comes from.</b> The path is V<sub>DD</sub> → PMOS → NMOS → ground, entirely inside the MCP2515. The ESP32 pin only holds a gate voltage and supplies almost no DC current, so this shows up on the 5 V supply rather than as load on the Arduino.</figcaption>
+</figure>
+
+<p>Which pins this actually costs you depends on how long each one sits in the band, and they differ a lot:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Pin</th><th>Idle state</th><th>Time spent in the band</th></tr></thead>
+  <tbody>
+    <tr><td class="pin">CS</td><td>HIGH between every transaction</td><td class="yes">Essentially continuous — this is the one that matters</td></tr>
+    <tr><td class="pin">SCK</td><td>LOW (SPI mode 0)</td><td class="no">Only while clocking; idle costs nothing</td></tr>
+    <tr><td class="pin">SI</td><td>Last data bit</td><td class="no">Roughly half of each burst</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Chip select is deasserted — held high — whenever the SPI bus is idle, which on this project is almost all of the time. So the crowbar path on CS is not a transient during switching; it is a standing DC load on the 5 V rail for as long as the board is powered.</p>
+
+<div class="note warn">
+  <h4>How big? Microchip does not say — and that is the finding</h4>
+  <p>There is no shoot-through figure in the datasheet, and the two current specs that look like they might cover it both carry conditions that a 3.3 V drive fails:</p>
+  <p><strong>I<sub>LI</sub> = ±1 µA</strong> is qualified <em>“V<sub>IN</sub> = V<sub>SS</sub> to V<sub>DD</sub>”</em> — measured at the rails, not between them. <strong>I<sub>DDS</sub> = 5 µA</strong> in sleep is qualified <em>“CS, TX<sub>n</sub>RTS = V<sub>DD</sub>, inputs tied to V<sub>DD</sub> or V<sub>SS</sub>”</em> — it explicitly requires CS to sit at 5 V. Neither number describes your circuit.</p>
+  <p>For a mature 5 V CMOS process, an input buffer held in its linear region typically draws somewhere between <strong>0.5 mA and 2 mA</strong>. Against the 10 mA operating budget that is 5–20 %: real, but not alarming. Against the 5 µA sleep budget it is <strong>100× to 400×</strong>, which means a sleeping dongle is simply not achievable while CS sits at 3.3 V. Nothing here is damaging — a couple of milliamps at 5 V is tens of milliwatts, and the die does not care. The costs are reliability and standby power, not destruction.</p>
+</div>
+
+<div class="note">
+  <h4>Measuring it takes two minutes</h4>
+  <p>Put a meter in series with the module's 5 V lead and read the supply current three times with the ESP32 held in reset: <strong>CS tied to 5 V</strong>, <strong>CS tied to ground</strong>, and <strong>CS driven from the ESP32 at 3.3 V</strong>. The first two are the compliant baselines and should read nearly the same. Whatever the third reads above them is the shoot-through, measured on your actual part instead of estimated from process generalities.</p>
+</div>
+
+<div class="note good">
+  <h4>The drop-in alternative: run the MCP2515 at 3.3 V</h4>
+  <p>The MCP2515's supply range is <strong>2.7 V to 5.5 V</strong>. Powered from 3V3 instead of 5 V, its SO and INT swing 0–3.3 V and connect straight to the ESP32 — <strong>no resistors, no capacitor, full 10 MHz</strong> — and its V<sub>IH</sub> drops to 0.7 × 3.3 = 2.31 V, which the ESP32's 2.64 V minimum clears with 0.33 V to spare. Both directions become compliant at once.</p>
+  <p>The transceiver still wants 5 V. On the common blue modules the MCP2515 and the TJA1050 share one V<sub>CC</sub> net, so this means cutting that trace and feeding the two halves separately. The remaining question is whether a 3.3 V MCP2515 can drive the 5 V transceiver's TXD input, and it can: TJA1050 TXD V<sub>IH</sub> is <strong>2.0 V</strong> minimum, against a 2.60 V worst-case output — <strong>0.60 V of margin</strong>. A module built around an SN65HVD230 avoids the surgery entirely by running at 3.3 V throughout.</p>
+</div>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 200" role="img" aria-label="The alternative: cut the shared VCC trace on the module so the MCP2515 runs from 3.3 volts and the TJA1050 transceiver keeps 5 volts. All SPI lines then connect directly with no level shifting.">
+      <g stroke="currentColor" stroke-width="1.6" fill="none">
+        <rect x="150" y="46" width="150" height="108" rx="3"></rect>
+        <rect x="386" y="46" width="150" height="108" rx="3"></rect>
+      </g>
+      <text x="225" y="82" text-anchor="middle" font-family="Archivo, sans-serif" font-size="14" font-weight="600" fill="currentColor">MCP2515</text>
+      <text x="225" y="102" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#14684D" font-weight="600">V_DD = 3.3 V</text>
+      <text x="225" y="120" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">spec 2.7 – 5.5 V</text>
+
+      <text x="461" y="82" text-anchor="middle" font-family="Archivo, sans-serif" font-size="14" font-weight="600" fill="currentColor">TJA1050</text>
+      <text x="461" y="102" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#8F620B" font-weight="600">V_CC = 5.0 V</text>
+      <text x="461" y="120" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor" opacity="0.7">TXD V_IH = 2.0 V</text>
+
+      <!-- TXCAN link -->
+      <line x1="300" y1="136" x2="386" y2="136" stroke="currentColor" stroke-width="1.6"></line>
+      <text x="343" y="153" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="currentColor">2.60 V ✓</text>
+
+      <!-- the cut -->
+      <line x1="300" y1="70" x2="332" y2="70" stroke="currentColor" stroke-width="1.6"></line>
+      <line x1="354" y1="70" x2="386" y2="70" stroke="currentColor" stroke-width="1.6"></line>
+      <line x1="336" y1="58" x2="350" y2="82" stroke="#9E3324" stroke-width="2.4"></line>
+      <line x1="350" y1="58" x2="336" y2="82" stroke="#9E3324" stroke-width="2.4"></line>
+      <text x="343" y="34" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#9E3324">cut this trace</text>
+
+      <!-- SPI in -->
+      <line x1="60" y1="100" x2="144" y2="100" stroke="#14684D" stroke-width="2" ></line>
+      <text x="102" y="92" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#14684D">SPI, direct</text>
+      <text x="54" y="104" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#14684D" font-weight="600">ESP32</text>
+
+      <line x1="542" y1="100" x2="620" y2="100" stroke="#8F620B" stroke-width="2"></line>
+      <text x="626" y="104" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#8F620B" font-weight="600">CAN</text>
+    </svg>
+  </div>
+  <figcaption><b>One cut replaces five parts.</b> Splitting the module's supply rail puts the controller in the ESP32's voltage domain and leaves only the transceiver at 5 V, where it belongs. Strictly better electrically — it just costs a scalpel and a module you are willing to modify.</figcaption>
+</figure>
+
+<h3>If the module has to stay at 5 V</h3>
+
+<p>Then the three ESP32-driven lines need a buffer that accepts 3.3 V as a valid high and re-drives it to 5 V. The classic part is a <strong>74AHCT125</strong> — the “T” families exist for exactly this translation, because their inputs use TTL thresholds rather than CMOS ones:</p>
+
+<div class="calc">74AHCT125  V_IH min = <b>2.00 V</b>   at V_CC = 4.5 – 5.5 V
+ESP32-S3   V_OH min = <b>2.64 V</b>                        <b>margin +0.64 V</b>  ✓
+
+output swings rail-to-rail at 5 V  ->  clears the MCP2515's 3.50 V V_IH outright
+t_pd = 4.3 ns typ, <b>8.5 ns max</b> (-40 to +85 °C, C_L = 50 pF)
+                                    = 17 % of the 50 ns half-period at 10 MHz  ✓</div>
+
+<p>One quad package covers SCK, SI and CS with a channel to spare, its inputs are Schmitt-triggered — welcome on breadboard wiring — and it removes the shoot-through along with the threshold problem, because every input then sits at a rail. It does not help MISO, which still needs the dividers from §3.</p>
+
+<div class="note warn">
+  <h4>The tempting shortcut that does not work</h4>
+  <p>The obvious cheap fix is to set the ESP32 pins to open-drain and pull them up to 5 V, letting the resistor supply the high level. It fails on this part: when an open-drain pin releases, the pad floats to 5 V, and the ESP32's ESD clamp to its own 3.3 V rail conducts — the same fault the dividers exist to prevent, just arriving from the other direction. Open-drain with a 5 V pull-up is only safe on a 5 V-tolerant pin, and the ESP32-S3 has none.</p>
+</div>
+
+<p>So there are three honest positions. <strong>Fit the dividers and leave the other three lines alone</strong> — defensible for a bench rig, where you are present when it misbehaves and standby current is irrelevant. <strong>Add a 74AHCT125</strong> if the module must stay at 5 V in the car. <strong>Cut the trace and run the controller at 3.3 V</strong> if you want the fewest parts and the most margin, which is where this ends up for anything that lives in a vehicle: the parts are hot, the supply is noisy, the dongle may need to sleep, and the margin you are otherwise running on is the difference between a typical part and a worst-case one.</p>
+
+<footer>
+  <p>Figures are computed, not sketched: divider ratios, tolerance stacks, RC settling times and the compensation value are all evaluated from the datasheet limits cited above. Sources — <a href="https://ww1.microchip.com/downloads/en/DeviceDoc/MCP2515-Family-Data-Sheet-DS20001801K.pdf">MCP2515 datasheet DS20001801K</a>, Table 13-1 · <a href="https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf">ESP32-S3 series datasheet</a> · <a href="https://www.nxp.com/docs/en/data-sheet/TJA1050.pdf">TJA1050 datasheet</a> · SPI clock read from the installed <code>mcp_can</code> 1.5.1 source.</p>
+</footer>
+
+</div>

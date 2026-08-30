@@ -1,0 +1,75 @@
+// Minimal Arduino shim so the transport layer can be compiled and exercised
+// on the host.  Time is driven by the test, not by a wall clock, which is what
+// makes the STmin and N_Cr timeout cases deterministic.
+#ifndef HOST_ARDUINO_H
+#define HOST_ARDUINO_H
+#include <stdint.h>
+#include <string.h>
+#include <stddef.h>
+
+extern uint32_t g_millis;
+extern uint32_t g_micros;
+inline uint32_t millis() { return g_millis; }
+inline uint32_t micros() { return g_micros; }
+inline void advance_ms(uint32_t ms) { g_millis += ms; g_micros += ms * 1000UL; }
+inline void advance_us(uint32_t us) { g_micros += us; g_millis += us / 1000UL; }
+
+// ---- enough of the Arduino core to compile a sketch on the host ----------
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+
+#define HIGH 1
+#define LOW  0
+#define INPUT        0
+#define OUTPUT       1
+#define INPUT_PULLUP 2
+#define DEC 10
+#define HEX 16
+#define F(x) (x)
+
+inline void pinMode(uint8_t, uint8_t) {}
+inline void digitalWrite(uint8_t, uint8_t) {}
+// The sketches poll the MCP2515 INT pin.  In the integration test the
+// "current node" is set before its loop() runs, so digitalRead(2) answers for
+// whichever node is executing.
+class MCP_CAN;
+extern MCP_CAN *g_activeCan;
+extern int      g_pinState;
+int digitalRead(uint8_t pin);
+inline void delay(uint32_t ms) { g_millis += ms; g_micros += ms * 1000UL; }
+
+#include <string>
+extern std::string g_log;      // everything printed, so a test can assert on it
+
+class Print {
+public:
+  virtual ~Print() {}
+  void print(const char *s) { g_log += s; fputs(s, stdout); }
+  void print(unsigned long v, int base = DEC) {
+    char b[24];
+    snprintf(b, sizeof b, base == 16 ? "%lX" : "%lu", v);
+    print(b);
+  }
+  void print(int v) { char b[24]; snprintf(b, sizeof b, "%d", v); print(b); }
+  void println() { print("\n"); }
+  void println(const char *s) { print(s); print("\n"); }
+  void println(unsigned long v, int base = DEC) { print(v, base); println(); }
+};
+
+class SerialClass : public Print {
+  std::string in;
+public:
+  void begin(unsigned long) {}
+  void feed(const char *s) { in += s; }      // "type" a console command
+  int  available() { return (int)in.size(); }
+  int  read() {
+    if (in.empty()) return -1;
+    char c = in[0];
+    in.erase(in.begin());
+    return (int)c;
+  }
+};
+extern SerialClass Serial;
+
+#endif

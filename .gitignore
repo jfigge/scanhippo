@@ -1,0 +1,67 @@
+# ── Build output ──────────────────────────────────────────────────────────────
+build/
+src/build/
+src/.dart_tool/
+src/.flutter-plugins
+src/.flutter-plugins-dependencies
+src/.packages
+*.iml
+
+# ── Credentials — never commit any of these ───────────────────────────────────
+release.env
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.cer
+*.mobileprovision
+*.provisionprofile
+src/android/key.properties
+src/ios/ExportOptions.plist
+fastlane/*.json
+!fastlane/Appfile
+.keys/
+
+# ── iOS ───────────────────────────────────────────────────────────────────────
+src/ios/Pods/
+src/ios/.symlinks/
+src/ios/Flutter/Flutter.framework
+src/ios/Flutter/Flutter.podspec
+src/ios/Flutter/Generated.xcconfig
+src/ios/Flutter/flutter_export_environment.sh
+src/ios/Runner/GeneratedPluginRegistrant.*
+**/xcuserdata/
+**/DerivedData/
+
+# ── Android ───────────────────────────────────────────────────────────────────
+src/android/.gradle/
+src/android/local.properties
+src/android/app/debug/
+src/android/app/profile/
+src/android/app/release/
+src/android/gradle-wrapper.jar.sha256
+
+# ── Tooling ───────────────────────────────────────────────────────────────────
+node_modules/
+.dart_tool/
+.pub-cache/
+.pub/
+coverage/
+*.log
+
+# ── macOS ─────────────────────────────────────────────────────────────────────
+.DS_Store
+certs/
+keys/
+keys
+
+# Host test binaries
+src/test/host/test_isotp
+src/test/host/integration_test
+src/test/host/sketch_check
+
+# Arduino build output
+build/
+*.hex
+*.elf
