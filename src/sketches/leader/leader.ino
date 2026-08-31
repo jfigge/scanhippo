@@ -35,18 +35,146 @@
 #include <mcp_can.h>
 #include <CanObd.h>
 #include <Obd2Pids.h>
+#include <BleConsole.h>
+#include "leader_types.h"
 
 // ---------------------------------------------------------------- config
 
-const uint8_t CAN_CS_PIN    = 10;
-const uint8_t CAN_INT_PIN   = 2;
-const uint8_t BTN_ECU0_PIN  = 3;
-const uint8_t BTN_ECU1_PIN  = 4;
+/*
+   Pin names, not pin numbers.
+
+   The Nano ESP32 has two mappings.  Arduino's own core builds this variant with
+   BOARD_HAS_PIN_REMAP, where a bare 10 means D10.  Espressif's core uses raw
+   GPIO numbers, where D10 is GPIO 21 and a bare 10 is GPIO 10 -- the pin
+   labelled D7 on the header.  A sketch written with bare integers therefore
+   compiles cleanly under either core and silently drives different pins.
+
+   The Dn constants are defined correctly by both, so use those and the sketch
+   stops caring which core built it.
+*/
+const uint8_t CAN_CS_PIN    = D10;
+const uint8_t CAN_INT_PIN   = D2;
+const uint8_t CAN_SCK_PIN   = D13;
+const uint8_t CAN_MOSI_PIN  = D11;
+const uint8_t BTN_ECU0_PIN  = D3;
+const uint8_t BTN_ECU1_PIN  = D4;
 
 #define MCP_CRYSTAL MCP_8MHZ
 
 const unsigned long DEBOUNCE_MS = 30;
 const uint32_t      MONITOR_MS  = 500;      // between polls in monitor mode
+
+const char BLE_NAME[] = "scanhippo";
+
+/*
+   Power.
+
+   The budget is 20-30 mA for the whole node, and the CPU clock is by far the
+   largest lever the firmware controls.  From the ESP32-S3 datasheet, Table 5-9,
+   single core running with peripheral clocks disabled:
+
+       240 MHz   51.2 mA          80 MHz   28.4 mA          40 MHz   16.2 mA
+       240 WAITI 32.9 mA          80 WAITI 22.0 mA          40 WAITI 13.2 mA
+
+   So dropping 240 -> 80 MHz saves about 23 mA on its own, and letting the idle
+   task reach WAITI instead of spinning saves another 6.  Neither costs anything
+   this application notices: a 500 ms poll loop and a 500 kbit/s bus do not need
+   240 MHz.
+
+   LOOP_IDLE_MS is what buys the WAITI figure.  delay() on this core is
+   vTaskDelay, so the loop actually yields rather than spinning -- but only
+   between transactions.  During one the loop must stay hot, because two
+   MCP2515 receive buffers hold roughly 440 us of back-to-back frames and a 2 ms
+   nap would lose consecutive frames mid-transfer.
+*/
+#define CPU_MHZ_DEFAULT 80
+#define LOOP_IDLE_MS     2
+
+/*
+   Automatic light sleep -- the biggest lever left, and the one that decides
+   whether the 20-30 mA budget is reachable at all.
+
+   Between connection events the CPU drops to 240 uA (Table 5-10) instead of
+   the 36.1 mA it burns sitting in WAITI.  At a 5 % duty cycle that turns the
+   CPU term from 36.1 mA into about 2.4 mA, which is the difference between a
+   node that draws 64 mA and one that draws 30.
+
+   It is off by default because it has not been proven on this board, and
+   turning it on blind is how you get a reader that works for ten minutes.
+   Two things to check on the bench before trusting it:
+
+     - SPI across a sleep boundary.  Light sleep powers down peripheral
+       domains; if the MCP2515 transaction that spans a sleep comes back as
+       0xFF, this is why.
+     - CAN latency.  Waking takes a few hundred microseconds, and the MCP2515
+       holds only two frames.  Raise the flow-control STmin the tester asks for
+       (IsoTpRx::fcStMin) if consecutive frames start going missing.
+
+   Measure with `power` on either side of the change; do not assume.
+*/
+#define ENABLE_LIGHT_SLEEP 0
+
+/*
+   Power gating for the CAN half.
+
+   The MCP2515 and the transceiver are 23 mA that no firmware can reduce --
+   neither part has a usable idle state on this board.  Switching their supply
+   is the only way to get rid of them, and it removes exactly the two terms the
+   rest of this file cannot touch.
+
+   Two switch shapes are supported by the same code, because the choice is a
+   board decision and not a firmware one:
+
+     load switch / MOSFET    CAN_RAIL_SET_PIN only.  High = rail on.
+     latching relay          SET and RESET coils, pulsed.  Zero holding current,
+                             and the relay remembers its state across a power
+                             cut -- which is why setup() always drives it to a
+                             known one rather than assuming.
+
+   Leave both pins at -1 and nothing changes: the rail is treated as always on
+   and every path below compiles to what it was.
+*/
+#define CAN_RAIL_SET_PIN    -1     // load switch: the only pin.  relay: SET coil
+#define CAN_RAIL_RESET_PIN  -1     // relay only; -1 selects level control
+#define CAN_RAIL_PULSE_MS   20     // coil pulse for a latching relay
+#define CAN_RAIL_SETTLE_MS  10     // rail rise + MCP2515 crystal start-up
+
+// How long the bus may sit unused before the rail is dropped.  This is an
+// *idle* timeout, not a fixed window: a session that keeps asking questions
+// keeps the rail up, and one that goes quiet pays nothing.
+#define CAN_RAIL_IDLE_MS    60000
+
+#if defined(ARDUINO_ARCH_ESP32) && ENABLE_LIGHT_SLEEP
+#include <esp_pm.h>
+#endif
+
+#if defined(ARDUINO_ARCH_ESP32)
+  #define CPU_FREQ_MHZ()   getCpuFrequencyMhz()
+  #define SET_CPU_FREQ(m)  setCpuFrequencyMhz(m)
+#else
+  #define CPU_FREQ_MHZ()   0
+  #define SET_CPU_FREQ(m)  ((void)(m))
+#endif
+
+static void configurePowerManagement() {
+#if defined(ARDUINO_ARCH_ESP32) && ENABLE_LIGHT_SLEEP
+  // min and max are both pinned at 80 MHz on purpose.  Letting the governor
+  // drop below 80 would take the APB clock with it, detuning the radio and the
+  // SPI clock together -- the same reason `power 40` is refused.  Light sleep
+  // still engages between events; it powers the CPU down rather than slowing it.
+  // The config struct was renamed when the core moved to ESP-IDF 5.
+  #if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_pm_config_t pm = {
+  #else
+  esp_pm_config_esp32s3_t pm = {
+  #endif
+      .max_freq_mhz       = CPU_MHZ_DEFAULT,
+      .min_freq_mhz       = CPU_MHZ_DEFAULT,
+      .light_sleep_enable = true,
+  };
+  esp_pm_configure(&pm);
+#endif
+}
 
 // PIDs monitor mode sweeps.  Six is the J1979 ceiling for one request, and
 // asking for them together costs one transaction instead of five.
@@ -58,9 +186,35 @@ const uint8_t MONITOR_PID_COUNT = sizeof(MONITOR_PIDS) / sizeof(MONITOR_PIDS[0])
 MCP_CAN      CAN(CAN_CS_PIN);
 IsoTpRx<128> ch[OBD_ECU_COUNT];
 
-// Everything user-facing goes through this.  Point it at a BLE stream later
-// and the whole console moves to the phone unchanged.
-Print *io = &Serial;
+BleConsole ble;
+
+/*
+   Everything the leader says goes to both pipes at once.  Keeping USB alive
+   while the phone is connected is worth far more during bring-up than the
+   microamps it costs: when the app misbehaves you can watch the same session
+   from the serial monitor and tell immediately which side is wrong.
+*/
+class ConsoleTee : public Print {
+public:
+  using Print::write;
+  size_t write(uint8_t c) override {
+    Serial.write(c);
+    ble.write(c);
+    return 1;
+  }
+  size_t write(const uint8_t *b, size_t n) override {
+    Serial.write(b, n);
+    ble.write(b, n);
+    return n;
+  }
+};
+
+ConsoleTee consoleTee;
+Print *io = &consoleTee;
+
+bool     canRailOn   = (CAN_RAIL_SET_PIN < 0);   // no switch fitted => always on
+uint32_t canRailUsed = 0;
+bool     bleWasConnected = false;
 
 char    line[64];
 uint8_t lineLen = 0;
@@ -82,12 +236,6 @@ struct {
 
 bool ecuSeen[OBD_ECU_COUNT] = { false };
 
-struct Button {
-  uint8_t       pin;
-  uint8_t       lastRead;
-  uint8_t       stable;
-  unsigned long tChange;
-};
 Button btn0 = { BTN_ECU0_PIN, HIGH, HIGH, 0 };
 Button btn1 = { BTN_ECU1_PIN, HIGH, HIGH, 0 };
 
@@ -106,15 +254,8 @@ Button btn1 = { BTN_ECU1_PIN, HIGH, HIGH, 0 };
    what the followers' LEDs are doing, and printing "off" would be a guess
    presented as fact.  The first successful transaction resolves it.
 */
-enum LampState : uint8_t { LampUnknown = 0, LampOff, LampOn };
-
 LampState lampConfirmed[OBD_ECU_COUNT];   // what the ECU has told us it is
 LampState lampPending[OBD_ECU_COUNT];     // in flight; LampUnknown = nothing
-
-static const char *lampName(LampState s) {
-  return (s == LampOn) ? "on" : (s == LampOff) ? "off" : "unknown";
-}
-
 // ---------------------------------------------------------------- output
 
 static void outln(const char *s = "") { io->print(s); io->print("\r\n"); }
@@ -271,10 +412,80 @@ static void printResponse(uint8_t ecu, const uint8_t *d, uint16_t n) {
 
 // ---------------------------------------------------------------- requests
 
+// --------------------------------------------------------------- CAN rail
+
+static void canBringUp();          // re-initialises the controller after power
+static void canRailDown() __attribute__((unused));
+
+static void canRailSwitch(bool on) {
+#if CAN_RAIL_SET_PIN >= 0
+  if (CAN_RAIL_RESET_PIN >= 0) {
+    // Latching relay: a pulse on one coil or the other. Nothing is held.
+    uint8_t coil = on ? (uint8_t)CAN_RAIL_SET_PIN : (uint8_t)CAN_RAIL_RESET_PIN;
+    digitalWrite(coil, HIGH);
+    delay(CAN_RAIL_PULSE_MS);
+    digitalWrite(coil, LOW);
+  } else {
+    digitalWrite((uint8_t)CAN_RAIL_SET_PIN, on ? HIGH : LOW);
+  }
+#else
+  (void)on;
+#endif
+}
+
+// Unused in the default build, where no switch is fitted and the rail is
+// always on -- but referenced from three places once one is.
+static void __attribute__((unused)) canRailDown() {
+  if (!canRailOn || CAN_RAIL_SET_PIN < 0) return;
+
+  /*
+     Float every line the ESP32 drives into the MCP2515 *before* cutting its
+     supply.  This is the step that is easy to miss and expensive to debug: a
+     3.3 V output into an unpowered chip forward-biases that chip's input ESD
+     clamp, and the current flows through the clamp into its dead VDD rail.
+     The rail floats up to roughly 2.6 V instead of 0, both chips half-run, and
+     the 23 mA you were switching off comes back as leakage through a path that
+     no meter is watching.
+  */
+  SPI.end();
+  pinMode(CAN_SCK_PIN,  INPUT);
+  pinMode(CAN_MOSI_PIN, INPUT);
+  pinMode(CAN_CS_PIN,   INPUT);
+
+  canRailSwitch(false);
+  canRailOn = false;
+}
+
+static void canRailUp() {
+  if (canRailOn) return;
+
+  canRailSwitch(true);
+  // Rail rise plus the MCP2515's crystal start-up.  Talking to it before the
+  // oscillator is running gets nothing back and looks like a wiring fault.
+  delay(CAN_RAIL_SETTLE_MS);
+
+  pinMode(CAN_CS_PIN, OUTPUT);
+  digitalWrite(CAN_CS_PIN, HIGH);
+
+  canRailOn = true;
+  canBringUp();
+}
+
+// Marks the bus as wanted now, bringing the rail up if it is down.
+static void canRailTouch() {
+  canRailUsed = millis();
+  if (!canRailOn) {
+    outln("  CAN rail up");
+    canRailUp();
+  }
+}
+
 static bool sendRequest(bool functional, uint8_t ecu, const uint8_t *payload,
                         uint8_t len, bool quiet = false) {
   if (txn.active) { if (!quiet) outln("busy: a request is already outstanding"); return false; }
   if (len == 0 || len > 7) return false;      // an OBD request is always one frame
+
+  canRailTouch();                             // no bus without power on it
 
   for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) ch[i].reset();
 
@@ -366,6 +577,51 @@ static void cmdLampState() {
   if (!any) outln("  no ECUs seen yet -- run `scan`");
 }
 
+static void cmdRail(const char *arg) {
+#if CAN_RAIL_SET_PIN < 0
+  (void)arg;
+  outln("no rail switch fitted -- CAN_RAIL_SET_PIN is -1, the CAN half is always powered");
+  outln("the MCP2515 and transceiver are 23 mA that nothing here can reduce");
+#else
+  if (arg && !strcmp(arg, "on"))       canRailTouch();
+  else if (arg && !strcmp(arg, "off")) canRailDown();
+
+  outf("CAN rail %s\r\n", canRailOn ? "up" : "down");
+  outf("  switch        %s\r\n",
+       CAN_RAIL_RESET_PIN >= 0 ? "latching relay, pulsed" : "level-controlled load switch");
+  outf("  idle timeout  %lu s\r\n", (unsigned long)(CAN_RAIL_IDLE_MS / 1000));
+  outln("  worth ~23 mA while down: MCP2515 10 mA + transceiver 13 mA");
+#endif
+}
+
+static void cmdPower(const char *arg) {
+  if (arg) {
+    uint32_t mhz = (uint32_t)atoi(arg);
+    // 40 MHz is the cheapest row in the datasheet table at 16.2 mA, and it is
+    // not available here: at or above 80 MHz the APB bus stays at 80 MHz, but
+    // below that it follows the CPU, which detunes the radio and the SPI clock
+    // together.  A BLE peripheral's floor is 80.
+    if (mhz != 80 && mhz != 160 && mhz != 240) {
+      outln("power: 80, 160 or 240 MHz (below 80 the APB clock follows the CPU");
+      outln("       and takes the radio and SPI timing with it)");
+      return;
+    }
+    SET_CPU_FREQ(mhz);
+    outf("CPU now %u MHz\r\n", (unsigned)CPU_FREQ_MHZ());
+    return;
+  }
+
+  outln("power");
+  outf("  CPU           %u MHz\r\n", (unsigned)CPU_FREQ_MHZ());
+  outf("  idle yield    %u ms, between transactions only\r\n", (unsigned)LOOP_IDLE_MS);
+  outf("  BLE           %s\r\n", ble.connected() ? "connected" : "advertising, 100 ms interval");
+  outln("  BLE TX power  -12 dBm");
+  outf("  light sleep   %s\r\n", ENABLE_LIGHT_SLEEP ? "on" : "off (see ENABLE_LIGHT_SLEEP)");
+  outf("  CAN rail      %s\r\n", CAN_RAIL_SET_PIN < 0 ? "always on (no switch fitted)"
+                                                       : (canRailOn ? "up" : "down"));
+  outln("  A/B it with a meter in the 5 V lead: `power 240` then `power 80`");
+}
+
 static void cmdHelp() {
   outln("commands");
   outln("  scan          discover ECUs on the bus (0x7DF, service 01 PID 00)");
@@ -379,6 +635,10 @@ static void cmdHelp() {
   outln("  lamp          show the tracked lamp state for every ECU seen");
   outln("  lamp <n> <0|1>  set the LED on ECU n; state moves only on the ack");
   outln("  raw <hex>...  send arbitrary request bytes, e.g. raw 01 0C");
+  outln("  power         report the power configuration");
+  outln("  power <mhz>   set the CPU clock: 80, 160 or 240");
+  outln("  rail          report the CAN power rail");
+  outln("  rail on|off   force it, for measuring");
   outln("  help");
 }
 
@@ -405,8 +665,10 @@ static void handleLine(char *s) {
   const char *a1  = (ntok > 1) ? tok[1] : NULL;
   const char *a2  = (ntok > 2) ? tok[2] : NULL;
 
-  if (!strcmp(cmd, "help")) { cmdHelp(); return; }
-  if (!strcmp(cmd, "scan")) { cmdScan(); return; }
+  if (!strcmp(cmd, "help"))  { cmdHelp(); return; }
+  if (!strcmp(cmd, "scan"))  { cmdScan(); return; }
+  if (!strcmp(cmd, "power")) { cmdPower(a1); return; }
+  if (!strcmp(cmd, "rail"))  { cmdRail(a1);  return; }
 
   if (!strcmp(cmd, "mon")) {
     monitorOn = !monitorOn;
@@ -479,18 +741,23 @@ static void handleLine(char *s) {
   outln("unknown command -- try `help`");
 }
 
-static void pollConsole() {
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\r') continue;
-    if (c == '\n') {
-      line[lineLen] = '\0';
-      handleLine(line);
-      lineLen = 0;
-    } else if (lineLen < sizeof(line) - 1) {
-      line[lineLen++] = c;
-    }
+static void feedChar(char c) {
+  if (c == '\r') return;
+  if (c == '\n') {
+    line[lineLen] = '\0';
+    handleLine(line);
+    lineLen = 0;
+  } else if (lineLen < sizeof(line) - 1) {
+    line[lineLen++] = c;
   }
+}
+
+// One parser, two pipes.  A command typed in the serial monitor and one sent
+// from the phone take exactly the same path, so the app can never be exercising
+// firmware the bench has not already covered.
+static void pollConsole() {
+  while (Serial.available()) feedChar((char)Serial.read());
+  while (ble.available())    feedChar((char)ble.read());
 }
 
 // ---------------------------------------------------------------- buttons
@@ -514,17 +781,19 @@ static void toggleLamp(uint8_t ecu) {
 
 // ---------------------------------------------------------------- setup
 
-void setup() {
-  Serial.begin(115200);
-  delay(300);
-
-  pinMode(BTN_ECU0_PIN, INPUT_PULLUP);
-  pinMode(BTN_ECU1_PIN, INPUT_PULLUP);
-  pinMode(CAN_INT_PIN, INPUT);
-
+/*
+   Everything the controller forgets when its supply goes away.  The MCP2515
+   comes out of reset in configuration mode with no filters and no baud rate,
+   so this has to run again after every rail power-on -- not just at boot.
+*/
+static void canBringUp() {
+  uint8_t tries = 0;
   while (CAN.begin(MCP_STDEXT, CAN_500KBPS, MCP_CRYSTAL) != CAN_OK) {
-    outln("MCP2515 init failed -- check SPI wiring and crystal setting");
-    delay(1000);
+    if (++tries >= 5) {
+      outln("MCP2515 init failed -- check SPI wiring, the crystal, and the rail");
+      return;
+    }
+    delay(50);
   }
 
   /*
@@ -543,15 +812,54 @@ void setup() {
   canObdSetFilters(CAN, 0x7F8, OBD_ID_RSP_BASE, OBD_ID_RSP_BASE);
   CAN.setMode(MCP_NORMAL);
 
+  // Anything half-reassembled when the power went away is gone.
+  for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) ch[i].reset();
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  // Before anything else: the clock this runs at is the single biggest term in
+  // the current budget, and nothing here needs the default 240 MHz.
+  SET_CPU_FREQ(CPU_MHZ_DEFAULT);
+  configurePowerManagement();
+
+  pinMode(BTN_ECU0_PIN, INPUT_PULLUP);
+  pinMode(BTN_ECU1_PIN, INPUT_PULLUP);
+  pinMode(CAN_INT_PIN, INPUT);
+
   // One reassembly channel per ECU.  Flow control goes to that ECU's own
   // physical request address, not to 0x7DF -- a broadcast FC would be taken
-  // by every node on the bus.
+  // by every node on the bus.  Binding is once; the reset inside canBringUp()
+  // is what runs again after each power cycle.
   for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) {
     ch[i].begin(OBD_RSP_ID(i), OBD_REQ_ID(i));
   }
 
+#if CAN_RAIL_SET_PIN >= 0
+  pinMode((uint8_t)CAN_RAIL_SET_PIN, OUTPUT);
+  digitalWrite((uint8_t)CAN_RAIL_SET_PIN, LOW);
+  #if CAN_RAIL_RESET_PIN >= 0
+  pinMode((uint8_t)CAN_RAIL_RESET_PIN, OUTPUT);
+  digitalWrite((uint8_t)CAN_RAIL_RESET_PIN, LOW);
+  #endif
+  // A latching relay remembers where it was left, including across a battery
+  // disconnect, so the state at boot is whatever the last session chose.
+  // Drive it somewhere known rather than reading it back or assuming.
+  canRailOn = true;      // force canRailDown() to actually do the work
+  canRailDown();
+  outln("CAN rail parked off; it comes up on the first request");
+#else
+  canBringUp();
+#endif
+
+  ble.begin(BLE_NAME);
+
   outln();
   outln("OBD-II tester ready -- 500 kbit/s, 11-bit addressing");
+  outf("BLE advertising as \"%s\" (Nordic UART service)\r\n", BLE_NAME);
+  outf("CPU %u MHz\r\n", (unsigned)CPU_FREQ_MHZ());
   cmdHelp();
   outln();
   cmdScan();
@@ -562,7 +870,11 @@ void setup() {
 void loop() {
   // Drain the controller first: at 500 kbit/s frames arrive faster than a
   // print statement completes, and the MCP2515 only buffers two.
-  while (digitalRead(CAN_INT_PIN) == LOW) {
+  // canRailOn is not redundant. With the rail down the MCP2515's INT pin sits
+  // at 0 V, which through the divider reads as a permanent active-low "frame
+  // waiting" -- so without this the loop would spin on an empty controller for
+  // as long as the power saving lasted.
+  while (canRailOn && digitalRead(CAN_INT_PIN) == LOW) {
     // INT32U, not uint32_t: readMsgBuf takes INT32U* and the library defines
     // that as `unsigned long` on every target (a plain #define in
     // mcp_can_dfs.h, not a width-matched typedef). On the ESP32 uint32_t is
@@ -633,5 +945,37 @@ void loop() {
       uint8_t cand = (uint8_t)((monitorEcu + k) % OBD_ECU_COUNT);
       if (ecuSeen[cand]) { monitorEcu = cand; break; }
     }
+  }
+
+#if CAN_RAIL_SET_PIN >= 0
+  /*
+     Rail policy: follow demand, not a clock.
+
+     A fixed on-window is the obvious design and the wrong one -- it cuts the
+     bus out from under a session that is still being used.  What actually
+     matters is whether anyone is asking questions, so the rail follows use:
+     up on the first request, down after the bus has been quiet, and down at
+     once when the phone disconnects, because then nobody can ask anything.
+  */
+  const bool bleNow = ble.connected();
+  if (bleWasConnected && !bleNow && canRailOn) {
+    outln("  phone disconnected -- CAN rail down");
+    canRailDown();
+  }
+  bleWasConnected = bleNow;
+
+  if (canRailOn && !txn.active && !anyAssembling() && !monitorOn &&
+      (uint32_t)(millis() - canRailUsed) > CAN_RAIL_IDLE_MS) {
+    outln("  bus idle -- CAN rail down");
+    canRailDown();
+  }
+#endif
+
+  // Yield only when nothing is in flight.  A transaction has to be serviced
+  // hot, but between them the idle task can reach WAITI, which is the
+  // difference between 28.4 mA and 22.0 mA at 80 MHz.
+  if (!txn.active && !anyAssembling()) {
+    ble.flush();                        // push any partial line before napping
+    delay(LOOP_IDLE_MS);
   }
 }

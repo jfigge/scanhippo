@@ -1,0 +1,588 @@
+<title>The 30 mA Budget</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+
+<style>
+:root{
+  --ground:#EDF0EC;
+  --surface:#FBFCFA;
+  --surface-2:#E2E8E1;
+  --ink:#191F23;
+  --ink-2:#3C474C;
+  --muted:#5A686D;
+  --rule:#CBD3CC;
+  --rule-strong:#A6B2A8;
+  --accent:#14684D;
+  --alert:#9E3324;
+  --alert-bg:#F3E3DF;
+  --accent-bg:#DEEBE4;
+  --warn:#8F620B;
+  --warn-bg:#F3EBDB;
+
+  /* Chart series. Validated as a set against both surfaces: worst adjacent
+     CVD dE 9.1 light / 8.4 dark, worst adjacent normal-vision dE 19.6 / 19.3. */
+  --s1:#2a78d6;
+  --s2:#eb6834;
+  --s3:#1baf7a;
+  --s4:#eda100;
+  --s5:#e87ba4;
+
+  --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --f-body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#111517;
+    --surface:#181E20;
+    --surface-2:#222A2C;
+    --ink:#E6EBE7;
+    --ink-2:#C0CAC4;
+    --muted:#8A9A93;
+    --rule:#2A3335;
+    --rule-strong:#3E4A4C;
+    --accent:#4FBE93;
+    --alert:#E97A64;
+    --alert-bg:#2E1E1A;
+    --accent-bg:#12261F;
+    --warn:#E0B24C;
+    --warn-bg:#2A2415;
+    --s1:#3987e5;
+    --s2:#d95926;
+    --s3:#199e70;
+    --s4:#c98500;
+    --s5:#d55181;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#111517;
+  --surface:#181E20;
+  --surface-2:#222A2C;
+  --ink:#E6EBE7;
+  --ink-2:#C0CAC4;
+  --muted:#8A9A93;
+  --rule:#2A3335;
+  --rule-strong:#3E4A4C;
+  --accent:#4FBE93;
+  --alert:#E97A64;
+  --alert-bg:#2E1E1A;
+  --accent-bg:#12261F;
+  --warn:#E0B24C;
+  --warn-bg:#2A2415;
+  --s1:#3987e5;
+  --s2:#d95926;
+  --s3:#199e70;
+  --s4:#c98500;
+  --s5:#d55181;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--f-body);
+  font-size:17px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:880px;margin:0 auto;padding:56px 28px 120px}
+
+.eyebrow{
+  font-family:var(--f-mono);
+  font-size:11.5px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 14px;
+}
+h1{
+  font-family:var(--f-display);font-weight:700;font-size:40px;
+  line-height:1.12;letter-spacing:-.02em;margin:0 0 18px;text-wrap:balance;
+}
+.lede{font-size:18.5px;color:var(--ink-2);max-width:62ch;margin:0 0 8px}
+
+h2{
+  font-family:var(--f-display);font-weight:600;font-size:23px;
+  letter-spacing:-.01em;margin:56px 0 4px;text-wrap:balance;
+  display:flex;align-items:baseline;gap:14px;
+}
+h2 .num{
+  font-family:var(--f-mono);font-size:12.5px;font-weight:600;
+  color:var(--accent);letter-spacing:.06em;flex:none;padding-top:2px;
+}
+h2 + .sub{color:var(--muted);font-size:15.5px;margin:0 0 20px 40px;max-width:62ch}
+h3{font-family:var(--f-display);font-weight:600;font-size:16.5px;margin:32px 0 10px}
+p{max-width:66ch;margin:0 0 16px}
+strong{font-weight:600}
+code{font-family:var(--f-mono);font-size:.88em;background:var(--surface-2);padding:1px 5px;border-radius:2px}
+hr{border:0;border-top:1px solid var(--rule);margin:48px 0}
+a{color:var(--accent)}
+
+.headline{
+  background:var(--surface);border:1px solid var(--rule-strong);
+  border-radius:4px;padding:26px 28px;margin:34px 0 8px;
+}
+.headline h4{
+  font-family:var(--f-mono);font-size:11.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:500;
+}
+.big{
+  font-family:var(--f-display);font-size:34px;font-weight:700;
+  letter-spacing:-.02em;margin:0 0 10px;color:var(--alert);
+}
+.headline p{font-size:15.5px;margin:0;color:var(--ink-2)}
+
+.tbl-wrap{overflow-x:auto;margin:24px 0;border:1px solid var(--rule);border-radius:3px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{
+  font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted);text-align:left;padding:11px 14px;
+  border-bottom:1px solid var(--rule-strong);white-space:nowrap;
+}
+td{padding:10px 14px;border-bottom:1px solid var(--rule);vertical-align:top;font-variant-numeric:tabular-nums}
+tbody tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);font-size:13.5px;white-space:nowrap}
+tfoot td{font-weight:600;border-top:1px solid var(--rule-strong);background:var(--surface-2)}
+.over{color:var(--alert);font-weight:600}
+.ok{color:var(--accent);font-weight:600}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px;vertical-align:baseline}
+
+.note{background:var(--surface);border-left:3px solid var(--accent);border-radius:0 3px 3px 0;padding:18px 22px;margin:26px 0}
+.note.warn{border-left-color:var(--alert);background:var(--alert-bg)}
+.note.key{border-left-color:var(--warn);background:var(--warn-bg)}
+.note.good{border-left-color:var(--accent);background:var(--accent-bg)}
+.note h4{font-family:var(--f-mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;margin:0 0 9px;color:var(--accent);font-weight:600}
+.note.warn h4{color:var(--alert)}
+.note.key h4{color:var(--warn)}
+.note p{font-size:15.5px;line-height:1.6;margin:0 0 12px;max-width:64ch}
+.note p:last-child{margin-bottom:0}
+
+figure{margin:34px 0;padding:0}
+figure svg{display:block;width:100%;max-width:100%;height:auto;color:var(--ink-2)}
+.fig-frame{background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:20px 18px 10px;overflow-x:auto}
+figcaption{font-size:14px;color:var(--muted);margin-top:12px;max-width:66ch;line-height:1.55}
+figcaption b{color:var(--ink-2);font-weight:600}
+
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:14px 0 0;padding:0 2px}
+.legend span{font-family:var(--f-mono);font-size:11.5px;color:var(--ink-2);display:flex;align-items:center}
+
+.calc{
+  font-family:var(--f-mono);font-size:13.5px;line-height:1.85;
+  background:var(--surface);border:1px solid var(--rule);border-radius:3px;
+  padding:18px 20px;margin:22px 0;overflow-x:auto;white-space:pre;
+  color:var(--ink-2);font-variant-numeric:tabular-nums;
+}
+.calc b{color:var(--ink);font-weight:600}
+
+ul{max-width:66ch;padding-left:22px;margin:0 0 16px}
+li{margin-bottom:9px}
+
+.rowlab{font-family:var(--f-mono);font-size:12px;fill:var(--ink-2)}
+.tot{font-family:var(--f-mono);font-size:12.5px;font-weight:600;fill:var(--accent)}
+.tot.over{fill:var(--alert)}
+.axis{font-family:var(--f-mono);font-size:10.5px;fill:var(--muted)}
+.thr{font-family:var(--f-mono);font-size:10.5px;font-weight:600}
+.s1{fill:var(--s1)}.s2{fill:var(--s2)}.s3{fill:var(--s3)}.s4{fill:var(--s4)}.s5{fill:var(--s5)}
+
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--rule);font-size:13.5px;color:var(--muted)}
+footer a{color:var(--muted)}
+</style>
+
+<div class="wrap">
+
+<p class="eyebrow">scanhippo · hardware note · 30 Aug 2026</p>
+<h1>The 30 mA Budget</h1>
+<p class="lede">The leader now speaks BLE, and the app talks to it. Whether the whole node fits in 20–30 mA is a separate question, and the answer is not one the firmware gets to decide on its own.</p>
+
+<div class="headline">
+  <h4>Where it stands</h4>
+  <p class="big">≈ 64 mA</p>
+  <p>Twice the ceiling, with the firmware already dropped to 80 MHz. Three quarters of that is two chips that have no idle state and one CPU that never stops. Firmware alone reaches about 30 mA — the top of your range. Getting to 20 needs the hardware to change.</p>
+</div>
+
+<hr>
+
+<h2><span class="num">01</span> Where the current goes</h2>
+<p class="sub">Five terms. Two of them you can write code against, two of them you cannot, and one has never been measured.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Stacked bar chart of node current for five configurations. As shipped at 240 megahertz, 75.6 milliamps. At 80 megahertz, 64.1. Plus light sleep, 30.4. Plus MCP2515 sleep, 20.4. Plus a standby transceiver, 7.4. The 20 and 30 milliamp ceilings are marked.">
+      <line x1="322" y1="30" x2="322" y2="266" stroke="currentColor" stroke-width="1" stroke-dasharray="4 4" opacity="0.5"></line>
+      <line x1="385" y1="30" x2="385" y2="266" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.85"></line>
+      <text x="322" y="24" text-anchor="middle" class="thr" fill="var(--muted)">20 mA</text>
+      <text x="385" y="24" text-anchor="middle" class="thr" fill="var(--alert)">30 mA ceiling</text>
+
+      <text x="186" y="61" text-anchor="end" class="rowlab">As shipped, 240 MHz</text>
+      <rect class="s1" x="196.0" y="44" width="297.9" height="26"></rect>
+      <rect class="s2" x="495.9" y="44" width="10.6" height="26"></rect>
+      <rect class="s3" x="508.5" y="44" width="61.0" height="26"></rect>
+      <rect class="s4" x="571.5" y="44" width="79.9" height="26"></rect>
+      <path class="s5" d="M653.4,44 h12.9 a4.0,4.0 0 0 1 4.0,4.0 v18.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.9 z"></path>
+      <text x="682.3" y="61" class="tot over">75.6 mA</text>
+
+      <text x="186" y="107" text-anchor="end" class="rowlab">At 80 MHz (firmware now)</text>
+      <rect class="s1" x="196.0" y="90" width="225.4" height="26"></rect>
+      <rect class="s2" x="423.4" y="90" width="10.6" height="26"></rect>
+      <rect class="s3" x="436.0" y="90" width="61.0" height="26"></rect>
+      <rect class="s4" x="499.0" y="90" width="79.9" height="26"></rect>
+      <path class="s5" d="M580.9,90 h12.9 a4.0,4.0 0 0 1 4.0,4.0 v18.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.9 z"></path>
+      <text x="609.8" y="107" class="tot over">64.1 mA</text>
+
+      <text x="186" y="153" text-anchor="end" class="rowlab">+ light sleep</text>
+      <rect class="s1" x="196.0" y="136" width="12.9" height="26"></rect>
+      <rect class="s2" x="210.9" y="136" width="10.6" height="26"></rect>
+      <rect class="s3" x="223.5" y="136" width="61.0" height="26"></rect>
+      <rect class="s4" x="286.5" y="136" width="79.9" height="26"></rect>
+      <path class="s5" d="M368.4,136 h12.9 a4.0,4.0 0 0 1 4.0,4.0 v18.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.9 z"></path>
+      <text x="397.3" y="153" class="tot over">30.4 mA</text>
+
+      <text x="186" y="199" text-anchor="end" class="rowlab">+ MCP2515 sleep</text>
+      <rect class="s1" x="196.0" y="182" width="12.9" height="26"></rect>
+      <rect class="s2" x="210.9" y="182" width="10.6" height="26"></rect>
+      <rect class="s4" x="223.5" y="182" width="79.9" height="26"></rect>
+      <path class="s5" d="M305.4,182 h12.9 a4.0,4.0 0 0 1 4.0,4.0 v18.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.9 z"></path>
+      <text x="334.3" y="199" class="tot ok">20.4 mA</text>
+
+      <text x="186" y="245" text-anchor="end" class="rowlab">+ standby transceiver</text>
+      <rect class="s1" x="196.0" y="228" width="12.9" height="26"></rect>
+      <rect class="s2" x="210.9" y="228" width="10.6" height="26"></rect>
+      <path class="s5" d="M223.6,228 h12.9 a4.0,4.0 0 0 1 4.0,4.0 v18.0 a4.0,4.0 0 0 1 -4.0,4.0 h-12.9 z"></path>
+      <text x="252.5" y="245" class="tot ok">7.4 mA</text>
+
+      <line x1="196" y1="266" x2="700" y2="266" stroke="currentColor" stroke-width="1" opacity="0.4"></line>
+      <text x="196" y="284" text-anchor="middle" class="axis">0</text>
+      <text x="322" y="284" text-anchor="middle" class="axis">20</text>
+      <text x="448" y="284" text-anchor="middle" class="axis">40</text>
+      <text x="574" y="284" text-anchor="middle" class="axis">60</text>
+      <text x="700" y="284" text-anchor="middle" class="axis">80 mA</text>
+    </svg>
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--s1)"></i>ESP32-S3 core</span>
+      <span><i class="swatch" style="background:var(--s2)"></i>BLE radio</span>
+      <span><i class="swatch" style="background:var(--s3)"></i>MCP2515</span>
+      <span><i class="swatch" style="background:var(--s4)"></i>TJA1050</span>
+      <span><i class="swatch" style="background:var(--s5)"></i>Nano board</span>
+    </div>
+  </div>
+  <figcaption><b>The whole argument in one picture.</b> Cutting the clock moves the node from 75.6 to 64.1 mA — real, and nowhere near enough. Light sleep is the step that changes the shape of the problem, and after it the two chips that cannot sleep are most of what is left.</figcaption>
+</figure>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Term</th><th>Draw</th><th>Where it comes from</th><th>Controllable?</th></tr></thead>
+  <tbody>
+    <tr><td><i class="swatch" style="background:var(--s1)"></i>ESP32-S3 core</td><td class="n">36.1 mA</td><td>Table 5-9, 80 MHz, WAITI, peripheral clocks on</td><td class="ok">Yes — the big one</td></tr>
+    <tr><td><i class="swatch" style="background:var(--s2)"></i>BLE radio</td><td class="n">2.0 mA</td><td>Duty-cycled from Table 5-8 peaks</td><td class="ok">Somewhat</td></tr>
+    <tr><td><i class="swatch" style="background:var(--s3)"></i>MCP2515</td><td class="n">10.0 mA</td><td>I<sub>DD</sub> max, DS20001801K Table 13-1</td><td class="ok">Only via its sleep mode</td></tr>
+    <tr><td><i class="swatch" style="background:var(--s4)"></i>TJA1050</td><td class="n">13.0 mA</td><td>I<sub>CC</sub> recessive max</td><td class="over">No — no sleep mode exists</td></tr>
+    <tr><td><i class="swatch" style="background:var(--s5)"></i>Nano board</td><td class="n">~3 mA</td><td><b>Estimated.</b> Power LED and regulator</td><td class="over">Not in software</td></tr>
+  </tbody>
+  <tfoot><tr><td>Total</td><td class="n over">64.1 mA</td><td colspan="2">against a 20–30 mA ceiling</td></tr></tfoot>
+</table>
+</div>
+
+<div class="note warn">
+  <h4>One number here is a guess, and it is the one to measure first</h4>
+  <p>The 3 mA for the Nano board is an estimate, not a datasheet figure — the always-on power LED and the regulator's quiescent draw. Every other row traces to a published limit. Measure the bare board, with nothing else attached and the sketch stripped to an empty loop, before trusting any total on this page. If it comes back at 8 mA rather than 3, the last row of the chart is wrong by more than the whole ESP32 term.</p>
+</div>
+
+<h2><span class="num">02</span> The CPU is the term that matters</h2>
+<p class="sub">And it is the one entirely inside the firmware's control.</p>
+
+<p>From Table 5-9, single core running with peripheral clocks enabled — the honest column for a design using SPI, GPIO and USB:</p>
+
+<div class="calc">          WAITI (idle)     running
+240 MHz      47.6 mA        65.9 mA
+160 MHz      42.3 mA        54.6 mA
+ 80 MHz      <b>36.1 mA</b>        42.6 mA
+ 40 MHz      <b>not available</b> — see below</div>
+
+<p>Dropping 240 → 80 MHz is worth <strong>11.5 mA</strong> and costs nothing this application can detect: a 500 ms polling loop and a 500 kbit/s bus have no use for 240 MHz. That is done, and it is why the sketch now calls <code>setCpuFrequencyMhz(80)</code> before it does anything else.</p>
+
+<p>The 40 MHz row is tempting — 16.2 mA with peripheral clocks off — and it is not reachable here. At or above 80 MHz the APB bus stays at 80 MHz; below that it follows the CPU, taking the radio and the SPI clock with it. A BLE peripheral's floor is 80. The <code>power</code> command refuses anything lower for that reason rather than silently detuning the link.</p>
+
+<div class="note key">
+  <h4>The step that actually changes the answer</h4>
+  <p>Between connection events the core does not need to be powered at all. Light sleep costs <strong>240 µA</strong> (Table 5-10). At a 5 % duty cycle — awake to poll, asleep between — the CPU term becomes:</p>
+  <p><code>0.05 × 42.6 mA + 0.95 × 0.24 mA = 2.36 mA</code></p>
+  <p>That is 36.1 mA down to 2.4: a <strong>34 mA</strong> saving, larger than every other lever on this page combined. It is the difference between a node at 64 mA and a node at 30.</p>
+</div>
+
+<h2><span class="num">03</span> The radio costs far less than it looks</h2>
+<p class="sub">The peak figures are alarming and almost irrelevant.</p>
+
+<p>Bluetooth LE peaks at 176 mA transmitting at 0 dBm (Table 5-8) — six times the entire budget. It does not matter, because the radio is on for about a millisecond at a time:</p>
+
+<div class="calc">advertising, 100 ms interval   ~100 mA × 1.5 ms / 100 ms = <b>1.50 mA</b>
+connected,   50 ms interval   ~100 mA × 1.0 ms /  50 ms = <b>2.00 mA</b>
+
+peak is between RX 93 mA and TX 116 mA at -15 dBm
+at the 0 dBm default TX would instead be 176 mA</div>
+
+<p>So the radio is a 2 mA term, and dropping transmit power to −12 dBm — which the firmware does — trims a fraction of that. Worth doing, since a dongle and a phone in the same car are never more than a metre apart, but it is not where the budget is won. <strong>Do not spend design effort shortening connection intervals.</strong> Spend it on the CPU.</p>
+
+<h2><span class="num">04</span> Two chips that never sleep</h2>
+<p class="sub">Between them, 23 mA of a 30 mA ceiling, drawn continuously whether anything is happening or not.</p>
+
+<h3>The TJA1050 is the problem</h3>
+
+<div class="calc">I_CC  dominant   V_TXD = 0 V     MIN tbf   TYP <b>—</b>   MAX <b>75 mA</b>
+I_CC  recessive  V_TXD = V_CC    MIN tbf   TYP <b>—</b>   MAX <b>13 mA</b></div>
+
+<p>Two things about that table. First, <strong>there is no typical column</strong> — NXP published a maximum and left the typical as a dash, so there is no characterised number to budget against and 13 mA is the only figure with any standing. Second, there is no third row: the TJA1050 has a silent mode that disables its transmitter, and no standby or sleep mode at all. It draws its quiescent current for as long as it is powered.</p>
+
+<p>The 75 mA dominant figure, meanwhile, is a red herring. The transceiver only drives dominant when <em>this</em> node transmits, and the leader sends one short request every 500 ms:</p>
+
+<div class="calc">one 8-byte frame = 111 bits = 222 µs, roughly half of it dominant
+one request every 500 ms  ->  0.022 % duty  ->  <b>0.017 mA</b> average</div>
+
+<p>Seventeen microamps. Everything the transceiver costs is the 13 mA it draws sitting still.</p>
+
+<h3>The MCP2515 can sleep, but only if it is driven properly</h3>
+
+<p>Its sleep current is <strong>5 µA</strong> against 10 mA awake — but the datasheet qualifies that figure <em>"CS, TX<sub>n</sub>RTS = V<sub>DD</sub>, inputs tied to V<sub>DD</sub> or V<sub>SS</sub>"</em>. A chip select held at 3.3 V by a 3.3 V ESP32 does not meet that condition, which is the same finding as the level-shifting note: an input parked between the rails crowbars its buffer. So MCP2515 sleep and the 3.3 V question are one problem, not two — fix the drive and the sleep mode becomes available.</p>
+
+<h2><span class="num">05</span> The ladder out</h2>
+<p class="sub">Three steps, each applied on top of the last.</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Step</th><th>What changes</th><th>Total</th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td class="n">—</td><td>As shipped, 240 MHz</td><td class="n">75.6 mA</td><td class="over">2.5× over</td></tr>
+    <tr><td class="n">0</td><td>80 MHz, idle yield, −12 dBm — <b>done</b></td><td class="n">64.1 mA</td><td class="over">2× over</td></tr>
+    <tr><td class="n">1</td><td>Automatic light sleep between events</td><td class="n">30.4 mA</td><td class="over">Grazes the ceiling</td></tr>
+    <tr><td class="n">2</td><td>+ MCP2515 sleep between polls</td><td class="n">20.4 mA</td><td class="ok">Inside 20–30</td></tr>
+    <tr><td class="n">3</td><td>+ a transceiver with a standby mode</td><td class="n">7.4 mA</td><td class="ok">Comfortable</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Read the verdicts carefully. <strong>Step 1 is firmware alone and it lands at 30.4 mA</strong> — technically outside the range you set, and close enough that the unmeasured board term decides it. Step 2 needs the chip select driven to a rail, which is a hardware change. Step 3 is a different transceiver.</p>
+
+<p>At step 3 the largest single term left is the Nano board's own 3 mA, which is a good sign: it means the design has stopped being the problem.</p>
+
+
+<h2><span class="num">06</span> Switching the CAN half off</h2>
+<p class="sub">The other way to remove 23 mA: stop powering the two chips that will not sleep, instead of persuading them to.</p>
+
+<p>Steps 2 and 3 above make the MCP2515 and the transceiver behave. A supply switch makes the question moot — cut their rail and both are gone, with no part changes and no reliance on a sleep mode one of them does not have. It removes <em>exactly</em> the terms firmware cannot touch.</p>
+
+<div class="note warn">
+  <h4>It does not replace light sleep. It composes with it.</h4>
+  <p>This is the trap in the idea. Gating the rail removes 23 mA, and the ESP32's 36.1 mA is still sitting there:</p>
+  <p><code>gating alone&nbsp; 36.1 + 1.5 + 3.0 = <b>40.6 mA</b></code> — still over<br>
+  <code>gating + light sleep&nbsp; 2.36 + 1.5 + 3.0 = <b>6.9 mA</b></code> — comfortably inside</p>
+  <p>Either one on its own misses. Together they are the whole answer, and the order to build them in is light sleep first, because it is free and it is software.</p>
+</div>
+
+<h3>Two states, and only one of them fits</h3>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>State</th><th>What is powered</th><th>Draw</th></tr></thead>
+  <tbody>
+    <tr><td>Idle — no phone, rail open</td><td>ESP32 light-sleeping, advertising</td><td class="n ok">6.9 mA</td></tr>
+    <tr><td>Active — connected, rail closed</td><td>everything, CPU ~30 % duty</td><td class="n over">40.9 mA</td></tr>
+    <tr><td>Active, CPU held hot</td><td>everything, no light sleep</td><td class="n over">70.6 mA</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p><strong>The active window is over 30 mA no matter what.</strong> Powering the bus at all costs 23 mA, and you cannot read a car's CAN bus without powering the thing that reads it. So gating only helps if the ceiling is an <em>average</em>:</p>
+
+<div class="calc">active 1 min in  2   duty 50.0%  ->  <b>23.9 mA</b>   inside 30
+active 1 min in  5   duty 20.0%  ->  <b>13.7 mA</b>   inside 20
+active 1 min in 10   duty 10.0%  ->  <b>10.3 mA</b>   inside 20
+active 1 min in 60   duty  1.7%  ->  <b> 7.4 mA</b>   inside 20</div>
+
+<div class="note key">
+  <h4>Answered: it is an average, and a soft one</h4>
+  <p>Confirmed as a target rather than a hard limit — higher is tolerable, low is preferred. That settles it in the design's favour: duty cycling is exactly the right instrument, and the table above says the node fits with room to spare at any sensible duty.</p>
+  <p>It also means power is not the thing blocking the proof of concept. The measures already in the firmware are free and harmless; the rest can wait until the link is proven.</p>
+</div>
+
+<h3>What the coil costs, and whether it needs to be a relay</h3>
+
+<p>A latching relay holds its state mechanically, so it draws current only during the set and reset pulses. Taking the middle of NEXEM's signal-relay range — their catalogue quotes 50–230 mW coils — and a generous 10 ms pulse:</p>
+
+<div class="calc">100 mW @ 3 V = 33 mA for 10 ms, set and reset
+
+  switched once an hour    -> <b>0.19 uA</b> average
+  switched once a minute   -> <b>11.1 uA</b> average</div>
+
+<p>So "zero sustained current" holds in practice. But measure that against the 6.9 mA it is protecting: a plain <strong>load-switch IC</strong> sits at roughly 1 µA when on and half that when off, which is <em>0.0008 mA</em> worse than the relay. That difference is four orders of magnitude below the floor it is competing with.</p>
+
+<p>Which makes the relay's real advantages the deciding factor, and they are not electrical:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th></th><th>Latching relay</th><th>Load switch / MOSFET</th></tr></thead>
+  <tbody>
+    <tr><td>Holding current</td><td class="n">~0 (pulse only)</td><td class="n">~1 µA</td></tr>
+    <tr><td>Drive</td><td>Two coils and two transistors, or <b>a four-transistor H-bridge</b> if single-winding</td><td>One GPIO</td></tr>
+    <tr><td>Pulse current</td><td class="n">30–46 mA, needs a driver</td><td class="n">none</td></tr>
+    <tr><td>State at power-up</td><td class="ok">Unknown, but <b>assertable</b> — see below</td><td class="ok">Defined by the pin</td></tr>
+    <tr><td>Poles</td><td>Two, if you need them</td><td>One per part</td></tr>
+    <tr><td>Wear</td><td>Finite operations; contact bounce on close</td><td class="ok">None</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>NEXEM's own application note is explicit that a <strong>single-winding</strong> latching relay needs the coil current reversed to reset, which means four transistors in an H-bridge (or their NPN/PNP-plus-capacitor variants). A two-winding part needs only two — and the 2D2114F is two-winding, so this is the cheap case: <strong>two transistors and two flyback diodes</strong>.</p>
+
+<div class="note good">
+  <h4>Two windings also dissolve the power-up problem</h4>
+  <p>A latching relay remembering its state across a battery disconnect sounds like a hazard, and with two coils it is not one. You never need to <em>know</em> where the relay is, because you can always <em>assert</em> where it goes: pulse the reset coil and it is off, whatever it was doing a moment earlier. There is no state to read back and no ambiguity to resolve.</p>
+  <p>So the rule is simply to pulse reset unconditionally in <code>setup()</code> rather than assuming a state — which is what the firmware does, before it has looked at anything else.</p>
+</div>
+
+<div class="note good">
+  <h4>The second pole turns out not to be needed</h4>
+  <p>The obvious use for a dual-pole part is to disconnect CANH and CANL as well as the supply, so an unpowered transceiver cannot load the bus. The TJA1050 does not need it: <em>"an unpowered node does not disturb the bus lines"</em> is listed among its features, and the spec backs it — the recessive bus leakage limit of ±2.5 mA is qualified <code>0 V &lt; V_CC &lt; 5.25 V</code>, a condition that explicitly includes zero.</p>
+  <p>So you can cut its supply while it stays wired to a live bus. One pole is enough, and a single-pole load switch is not disqualified.</p>
+</div>
+
+<h3>Four things that will bite</h3>
+
+<p><strong>1. Float the SPI lines before opening the switch.</strong> The most expensive one to debug. A 3.3 V output driven into an unpowered chip forward-biases that chip's input ESD clamp, and the current flows through the clamp into its dead supply rail. The rail floats to roughly 2.6 V rather than 0, both chips half-run, and the 23 mA you switched off comes back as leakage on a path no meter is watching. Set SCK, MOSI and CS to inputs <em>first</em>, every time.</p>
+
+<p><strong>2. The MCP2515 forgets everything.</strong> It comes out of reset in configuration mode with no baud rate and no filters, so the whole bring-up has to run again after each power-on — not once at boot. And its crystal needs time to start: talk to it too early and it answers nothing, which looks exactly like a wiring fault.</p>
+
+<p><strong>3. A latching relay remembers, including across a battery disconnect.</strong> At boot the rail is in whatever state the last session left it, which may be on. Harmless as long as you assert rather than assume: pulse the reset coil unconditionally in <code>setup()</code> and the starting state stops mattering.</p>
+
+<p><strong>4. An unpowered MCP2515 holds INT low.</strong> Its INT pin sits at 0 V, which through the divider reads as a permanent active-low "frame waiting". Any loop that polls INT without also checking the rail will spin on an empty controller for exactly as long as the power saving lasts — burning the CPU you were trying to put to sleep.</p>
+
+<h3>The policy: follow demand, not a clock</h3>
+
+<p>A fixed on-window is the obvious design and the wrong one: it cuts the bus out from under a session still being used. What matters is whether anyone is asking questions.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 720 210" role="img" aria-label="Rail state machine. The rail is down by default and comes up on the first request needing the bus. It returns down when the bus has been idle for the timeout, or immediately when the phone disconnects.">
+      <defs>
+        <marker id="ra" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" orient="auto">
+          <polygon points="0,0 10,4 0,8" fill="currentColor"></polygon>
+        </marker>
+      </defs>
+      <rect x="60" y="72" width="190" height="64" rx="5" fill="none" stroke="currentColor" stroke-width="1.6"></rect>
+      <text x="155" y="98" text-anchor="middle" font-family="Archivo, sans-serif" font-size="14" font-weight="600" fill="currentColor">rail down</text>
+      <text x="155" y="118" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="var(--accent)">6.9 mA</text>
+
+      <rect x="470" y="72" width="190" height="64" rx="5" fill="none" stroke="currentColor" stroke-width="1.6"></rect>
+      <text x="565" y="98" text-anchor="middle" font-family="Archivo, sans-serif" font-size="14" font-weight="600" fill="currentColor">rail up</text>
+      <text x="565" y="118" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="var(--alert)">40.9 mA</text>
+
+      <path d="M250,90 H470" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#ra)"></path>
+      <text x="360" y="82" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">a request needs the bus</text>
+
+      <path d="M470,120 H250" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#ra)"></path>
+      <text x="360" y="140" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">bus idle 60 s</text>
+      <text x="360" y="156" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">or phone disconnects</text>
+
+      <text x="155" y="52" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--muted)">boot parks here</text>
+      <path d="M155,58 V70" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#ra)" opacity="0.6"></path>
+    </svg>
+  </div>
+  <figcaption><b>Demand, not a timer.</b> A session that keeps asking keeps the rail up; one that goes quiet pays nothing. The disconnect edge matters as much as the timeout — once the phone is gone there is nobody left to ask anything, so waiting out the full 60 s is 34 mA spent on nothing.</figcaption>
+</figure>
+
+<p>All of this is in the firmware now, behind two pin defines that suit either switch: set <code>CAN_RAIL_SET_PIN</code> alone for a load switch, or both it and <code>CAN_RAIL_RESET_PIN</code> for a two-coil latching relay. Left at <code>-1</code> — the default — nothing changes and the rail is treated as always on. A <code>rail on</code> / <code>rail off</code> console command forces it either way, so the 23 mA can be measured rather than believed.</p>
+
+<h2><span class="num">07</span> What the firmware does today</h2>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Measure</th><th>State</th><th>Note</th></tr></thead>
+  <tbody>
+    <tr><td>CPU at 80 MHz</td><td class="ok">On</td><td>Set before anything else in <code>setup()</code></td></tr>
+    <tr><td>BLE TX power −12 dBm</td><td class="ok">On</td><td>A metre of range is all this needs</td></tr>
+    <tr><td>100 ms advertising interval</td><td class="ok">On</td><td>Found in under a second, cheap to leave running</td></tr>
+    <tr><td>Idle yield between transactions</td><td class="ok">On</td><td>Reaches WAITI; never yields mid-transfer</td></tr>
+    <tr><td>Automatic light sleep</td><td class="over">Off</td><td><code>ENABLE_LIGHT_SLEEP 0</code> — written, not yet proven</td></tr>
+    <tr><td>MCP2515 sleep</td><td class="over">Not implemented</td><td>Blocked on the chip-select drive</td></tr>
+    <tr><td>CAN rail gating</td><td class="ok">Written</td><td>Inert until <code>CAN_RAIL_SET_PIN</code> is set to a real pin</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Light sleep is written and switched off deliberately. Two things have to be checked on a bench before it can be trusted, and neither can be checked from here: whether an SPI transaction spanning a sleep boundary survives — light sleep powers down peripheral domains, and a register read coming back <code>0xFF</code> is the symptom — and whether the few hundred microseconds of wake latency costs consecutive frames, given the MCP2515 holds only two. If it does, the tester can ask the ECUs to slow down by raising the flow-control STmin it advertises, which the transport layer already supports.</p>
+
+<p>The idle yield deliberately does not apply during a transaction. Two receive buffers hold roughly 440 µs of back-to-back frames at 500 kbit/s; a 2 ms nap in the middle of a segmented VIN would lose consecutive frames and fail the transfer.</p>
+
+<h2><span class="num">08</span> Measuring it</h2>
+<p class="sub">Every number above is a datasheet limit. None of them is your board.</p>
+
+<p>The firmware has a <code>power</code> command that reports the configuration and switches the CPU clock at runtime, so a meter in the supply lead gives you the real figures without a reflash between readings:</p>
+
+<div class="calc">power        report clock, advertising state, TX power, light-sleep flag
+power 240    switch up
+power 80     switch back</div>
+
+<p>Take five readings, in this order, and each one isolates a term the one before it did not:</p>
+
+<ul>
+  <li><strong>Bare Nano</strong>, nothing attached, empty sketch — the board term, the only estimated row in the table.</li>
+  <li><strong>Nano running the firmware</strong>, MCP2515 disconnected, BLE advertising — board plus CPU plus radio.</li>
+  <li><strong>Same, connected to the app</strong> — the difference is what the connection costs over advertising.</li>
+  <li><strong>MCP2515 and transceiver attached</strong>, bus idle — the difference is the 23 mA this page blames on them.</li>
+  <li><strong><code>power 240</code> then <code>power 80</code></strong> — the difference should be about 11.5 mA. If it is not, the datasheet column assumed here is the wrong one.</li>
+</ul>
+
+<h2><span class="num">09</span> Where this design is weak</h2>
+
+<h3>The MCP2515 may not belong in the final hardware at all</h3>
+
+<p>The ESP32-S3 has a CAN controller on the die — the TWAI peripheral. Using it deletes the MCP2515, its crystal, the SPI bus, the level shifting from the previous note, and the 10 mA the controller draws. What remains is the ESP32 and a transceiver.</p>
+
+<p>That is not a small change: it means rewriting the driver layer under <code>CanObd</code>, and the followers would keep their MCP2515s. But the ISO-TP and OBD-II layers sit above the driver and would not move — the transport takes a <code>MCP_CAN&amp;</code> today, and that is the only seam that needs an interface. The bench test suite would go on passing unchanged, because it already runs against a mock.</p>
+
+<h3>The SN65HVD230, measured against what it replaces</h3>
+
+<p>This is the part now on order, and it is worth being precise about what it does and does not buy, because the obvious assumption is wrong:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th></th><th>TJA1050</th><th>SN65HVD230</th></tr></thead>
+  <tbody>
+    <tr><td>Recessive I<sub>CC</sub></td><td class="n">13 mA max, <b>no typ published</b></td><td class="n">10 mA typ, <b>17 mA max</b></td></tr>
+    <tr><td>Dominant I<sub>CC</sub></td><td class="n">75 mA max</td><td class="n">10 typ / 17 max mA</td></tr>
+    <tr><td>Standby</td><td class="over">None — no such mode exists</td><td class="ok">370 µA typ, 600 µA max</td></tr>
+    <tr><td>Supply</td><td class="n">4.75 – 5.25 V</td><td class="n ok">3.0 – 5.5 V</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note key">
+  <h4>It is not a win on running current</h4>
+  <p>On the max column the SN65HVD230 is <em>worse</em> — 17 mA against the TJA1050's 13. Anyone swapping the part expecting the bus interface to get cheaper while it works will be disappointed.</p>
+  <p>The win is the two things the TJA1050 has no answer to: a <strong>standby mode at 370 µA</strong> that keeps the receiver alive so the bus can still be watched, and a <strong>3.3 V supply</strong>, which deletes the level shifting from the previous note along with it.</p>
+</div>
+
+<p>Put the standby mode together with deleting the MCP2515 and the picture changes completely:</p>
+
+<div class="calc">idle    CPU 2.36 + advertising 1.5 + transceiver standby 0.6 + board 3.0 = <b> 7.5 mA</b>
+active  CPU 2.36 + connected   2.0 + transceiver   17.0 + board 3.0 = <b>24.4 mA</b></div>
+
+<div class="note good">
+  <h4>Which makes the relay unnecessary</h4>
+  <p>Both states are inside 30 mA — and the <em>active</em> state fits, which it never did under any arrangement of the current hardware. The transceiver's standby mode does in silicon exactly what the relay does mechanically, and the MCP2515's 10 mA does not need switching off because it is not there.</p>
+  <p>So the honest reading is that the relay is a good answer to a problem this part change removes. It stays useful as a fallback if the TWAI work proves awkward, and the firmware support costs nothing while it sits unused — but do not lay out a board around it before trying the transceiver.</p>
+</div>
+
+<div class="note warn">
+  <h4>One thing to check before plugging into a car</h4>
+  <p>Most SN65HVD230 breakout boards carry a <strong>120 Ω termination resistor</strong> on board. A vehicle bus is already terminated at both ends, and adding a third terminator drops the effective load from 60 Ω to about 40 Ω — enough to push the dominant differential voltage down and cause errors on a bus that was working perfectly before you arrived. Find that resistor and remove it, or confirm the board does not have one, before this goes anywhere near a real vehicle.</p>
+</div>
+
+<h3>And the budget itself deserves a question</h3>
+
+<p>20–30 mA is achievable, but it is worth knowing what it buys. If the constraint is parasitic drain on a car battery with the ignition off, then 30 mA continuous is about 0.72 Ah per day — a typical 60 Ah battery would lose roughly a third of its charge over a fortnight of standing. If that is the scenario, the target is not 20 mA of <em>running</em> current; it is getting the whole node into deep sleep at tens of microamps when the bus goes quiet, and waking on CAN activity. That is a different design, and the transceiver choice above is the part that makes it possible.</p>
+
+<p>If instead the budget comes from a supply that simply cannot deliver more, then the ladder in §5 is the whole answer and step 2 is where to stop.</p>
+
+<footer>
+  <p>Every figure traces to a published limit, computed rather than estimated, except the Nano board term which is marked as an estimate throughout. Sources — <a href="https://documentation.espressif.com/esp32-s3_datasheet_en.pdf">ESP32-S3 series datasheet v2.2</a>, Tables 5-8, 5-9, 5-10 · <a href="https://ww1.microchip.com/downloads/en/DeviceDoc/MCP2515-Family-Data-Sheet-DS20001801K.pdf">MCP2515 DS20001801K</a>, Table 13-1 · TJA1050 datasheet, static characteristics. Both PDFs are in <code>docs/</code>.</p>
+</footer>
+
+</div>

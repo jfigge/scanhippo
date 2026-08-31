@@ -13,6 +13,7 @@
 
 #include <Arduino.h>
 #include <mcp_can.h>
+#include <SPI.h>
 #include <cstdio>
 #include <string>
 
@@ -22,6 +23,7 @@ int         g_pinState = HIGH;
 std::string g_log;
 SerialClass Serial;
 Bus         g_defaultBus;
+SPIClass    SPI;
 MCP_CAN    *g_activeCan = nullptr;
 
 // The INT pin answers for whichever node is currently executing; buttons read

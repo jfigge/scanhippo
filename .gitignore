@@ -65,3 +65,22 @@ src/test/host/sketch_check
 build/
 *.hex
 *.elf
+
+# Flutter
+src/app/build/
+src/app/.dart_tool/
+src/app/.flutter-plugins
+src/app/.flutter-plugins-dependencies
+src/app/ios/Pods/
+src/app/ios/.symlinks/
+src/app/macos/Pods/
+src/app/android/.gradle/
+src/app/android/local.properties
+*.iml
+
+# Signing material — never committed, mirroring rollhippo
+keys/
+certs/
+release.env
+*.jks
+*.p8

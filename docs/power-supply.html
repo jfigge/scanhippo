@@ -1,0 +1,1012 @@
+<title>The Microamp Floor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+
+<style>
+:root{
+  --ground:#EDF0EC;
+  --surface:#FBFCFA;
+  --surface-2:#E2E8E1;
+  --ink:#191F23;
+  --ink-2:#3C474C;
+  --muted:#5A686D;
+  --rule:#CBD3CC;
+  --rule-strong:#A6B2A8;
+  --accent:#14684D;
+  --alert:#9E3324;
+  --alert-bg:#F3E3DF;
+  --accent-bg:#DEEBE4;
+  --warn:#8F620B;
+  --warn-bg:#F3EBDB;
+
+  --s1:#2a78d6;
+  --s2:#eb6834;
+  --s3:#1baf7a;
+  --s4:#eda100;
+  --s5:#e87ba4;
+
+  --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --f-body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#111517;
+    --surface:#181E20;
+    --surface-2:#222A2C;
+    --ink:#E6EBE7;
+    --ink-2:#C0CAC4;
+    --muted:#8A9A93;
+    --rule:#2A3335;
+    --rule-strong:#3E4A4C;
+    --accent:#4FBE93;
+    --alert:#E97A64;
+    --alert-bg:#2E1E1A;
+    --accent-bg:#12261F;
+    --warn:#E0B24C;
+    --warn-bg:#2A2415;
+    --s1:#3987e5;
+    --s2:#d95926;
+    --s3:#199e70;
+    --s4:#c98500;
+    --s5:#d55181;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#111517;
+  --surface:#181E20;
+  --surface-2:#222A2C;
+  --ink:#E6EBE7;
+  --ink-2:#C0CAC4;
+  --muted:#8A9A93;
+  --rule:#2A3335;
+  --rule-strong:#3E4A4C;
+  --accent:#4FBE93;
+  --alert:#E97A64;
+  --alert-bg:#2E1E1A;
+  --accent-bg:#12261F;
+  --warn:#E0B24C;
+  --warn-bg:#2A2415;
+  --s1:#3987e5;
+  --s2:#d95926;
+  --s3:#199e70;
+  --s4:#c98500;
+  --s5:#d55181;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--f-body);
+  font-size:17px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:880px;margin:0 auto;padding:56px 28px 120px}
+
+.eyebrow{
+  font-family:var(--f-mono);
+  font-size:11.5px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 14px;
+}
+h1{
+  font-family:var(--f-display);font-weight:700;font-size:40px;
+  line-height:1.12;letter-spacing:-.02em;margin:0 0 18px;text-wrap:balance;
+}
+.lede{font-size:18.5px;color:var(--ink-2);max-width:62ch;margin:0 0 8px}
+
+h2{
+  font-family:var(--f-display);font-weight:600;font-size:23px;
+  letter-spacing:-.01em;margin:56px 0 4px;text-wrap:balance;
+  display:flex;align-items:baseline;gap:14px;
+}
+h2 .num{
+  font-family:var(--f-mono);font-size:12.5px;font-weight:600;
+  color:var(--accent);letter-spacing:.06em;flex:none;padding-top:2px;
+}
+h2 + .sub{color:var(--muted);font-size:15.5px;margin:0 0 20px 40px;max-width:62ch}
+h3{font-family:var(--f-display);font-weight:600;font-size:16.5px;margin:32px 0 10px}
+p{max-width:66ch;margin:0 0 16px}
+strong{font-weight:600}
+code{font-family:var(--f-mono);font-size:.88em;background:var(--surface-2);padding:1px 5px;border-radius:2px}
+hr{border:0;border-top:1px solid var(--rule);margin:48px 0}
+a{color:var(--accent)}
+
+.headline{
+  background:var(--surface);border:1px solid var(--rule-strong);
+  border-radius:4px;padding:26px 28px;margin:34px 0 8px;
+}
+.headline h4{
+  font-family:var(--f-mono);font-size:11.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:500;
+}
+.big{
+  font-family:var(--f-display);font-size:34px;font-weight:700;
+  letter-spacing:-.02em;margin:0 0 10px;color:var(--accent);
+}
+.headline p{font-size:15.5px;margin:0;color:var(--ink-2)}
+
+.tbl-wrap{overflow-x:auto;margin:24px 0;border:1px solid var(--rule);border-radius:3px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{
+  font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted);text-align:left;padding:11px 14px;
+  border-bottom:1px solid var(--rule-strong);white-space:nowrap;
+}
+td{padding:10px 14px;border-bottom:1px solid var(--rule);vertical-align:top;font-variant-numeric:tabular-nums}
+tbody tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);font-size:13.5px;white-space:nowrap}
+tfoot td{font-weight:600;border-top:1px solid var(--rule-strong);background:var(--surface-2)}
+.over{color:var(--alert);font-weight:600}
+.ok{color:var(--accent);font-weight:600}
+.mid{color:var(--warn);font-weight:600}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px;vertical-align:baseline}
+
+.note{background:var(--surface);border-left:3px solid var(--accent);border-radius:0 3px 3px 0;padding:18px 22px;margin:26px 0}
+.note.warn{border-left-color:var(--alert);background:var(--alert-bg)}
+.note.key{border-left-color:var(--warn);background:var(--warn-bg)}
+.note.good{border-left-color:var(--accent);background:var(--accent-bg)}
+.note h4{font-family:var(--f-mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;margin:0 0 9px;color:var(--accent);font-weight:600}
+.note.warn h4{color:var(--alert)}
+.note.key h4{color:var(--warn)}
+.note p{font-size:15.5px;line-height:1.6;margin:0 0 12px;max-width:64ch}
+.note p:last-child{margin-bottom:0}
+
+figure{margin:34px 0;padding:0}
+figure svg{display:block;width:100%;max-width:100%;height:auto;color:var(--ink-2)}
+.fig-frame{background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:20px 18px 10px;overflow-x:auto}
+figcaption{font-size:14px;color:var(--muted);margin-top:12px;max-width:66ch;line-height:1.55}
+figcaption b{color:var(--ink-2);font-weight:600}
+
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:14px 0 0;padding:0 2px}
+.legend span{font-family:var(--f-mono);font-size:11.5px;color:var(--ink-2);display:flex;align-items:center}
+
+.calc{
+  font-family:var(--f-mono);font-size:13.5px;line-height:1.85;
+  background:var(--surface);border:1px solid var(--rule);border-radius:3px;
+  padding:18px 20px;margin:22px 0;overflow-x:auto;white-space:pre;
+  color:var(--ink-2);font-variant-numeric:tabular-nums;
+}
+.calc b{color:var(--ink);font-weight:600}
+.calc .r{color:var(--alert);font-weight:600}
+.calc .g{color:var(--accent);font-weight:600}
+
+ul{max-width:66ch;padding-left:22px;margin:0 0 16px}
+li{margin-bottom:9px}
+ol{max-width:66ch;padding-left:22px;margin:0 0 16px}
+
+/* schematic symbol styling */
+.sch{stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sch-f{fill:currentColor;stroke:none}
+.sch-b{fill:var(--surface);stroke:currentColor;stroke-width:1.5}
+.ref{font-family:var(--f-mono);font-size:11px;font-weight:600;fill:var(--ink)}
+.val{font-family:var(--f-mono);font-size:10px;fill:var(--muted)}
+.net{font-family:var(--f-mono);font-size:10.5px;font-weight:600;fill:var(--accent)}
+.pin{font-family:var(--f-mono);font-size:9.5px;fill:var(--muted)}
+.blk{fill:var(--surface-2);stroke:var(--rule-strong);stroke-width:1.4}
+.blktx{font-family:var(--f-display);font-size:12px;font-weight:600;fill:var(--ink)}
+.blksub{font-family:var(--f-mono);font-size:9.5px;fill:var(--muted)}
+
+.rowlab{font-family:var(--f-mono);font-size:12px;fill:var(--ink-2)}
+.tot{font-family:var(--f-mono);font-size:12.5px;font-weight:600;fill:var(--accent)}
+.tot.over{fill:var(--alert)}
+.axis{font-family:var(--f-mono);font-size:10.5px;fill:var(--muted)}
+.thr{font-family:var(--f-mono);font-size:10.5px;font-weight:600}
+
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--rule);font-size:13.5px;color:var(--muted)}
+footer a{color:var(--muted)}
+</style>
+
+<div class="wrap">
+
+<p class="eyebrow">scanhippo · hardware note · 30 Aug 2026</p>
+<h1>The Microamp Floor</h1>
+<p class="lede">A 12 V front end for the A-side connector: 3.3 V at half an amp when the car is awake, and less current than the battery leaks by itself when it is not.</p>
+
+<div class="headline">
+  <h4>Parked, ignition off</h4>
+  <p class="big">0.65 µA</p>
+  <p>Typical; 2.2 µA if every part lands on its worst-case limit. That is roughly <strong>3,800× below</strong> a lead-acid battery's own self-discharge, which means the dongle stops being a term in the parking equation entirely. The number is not won by a clever regulator — it is won by deciding <em>where the switch goes</em>.</p>
+</div>
+
+<hr>
+
+<h2><span class="num">01</span> What the supply has to carry</h2>
+<p class="sub">Five states, spanning five decades of current. The hard constraints come from two datasheets and one connector.</p>
+
+<p>The load is the node <a href="power-budget.html">the power budget</a> arrives at after the MCP2515 goes away and the transceiver becomes an SN65HVD230: an ESP32-S3 plus a 3.3 V CAN transceiver, nothing else on the rail. Three numbers fix the design before any part is chosen.</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Constraint</th><th>Value</th><th>Source</th></tr></thead>
+  <tbody>
+    <tr><td>Supply voltage window</td><td class="n">3.0 – 3.6 V</td><td>ESP32-S3 datasheet v2.2, Table 5-2 (V<sub>DDA</sub>, V<sub>DD3P3</sub>). 3.6 V is also the <em>absolute maximum</em> — there is no headroom above it</td></tr>
+    <tr><td>Supply current capability</td><td class="n">≥ 500 mA</td><td>Table 5-2 note 4: <em>“If you use a single power supply, the recommended output current is 500 mA or more.”</em> Not the average draw — the capability</td></tr>
+    <tr><td>Input voltage at A10 / A8</td><td class="n">9 – 16 V</td><td>Subaru TEL(diag)-8, transcribed in the README. Transients are a separate problem and are not in that range</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Against those, the five states the supply has to serve:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>State</th><th>What is running</th><th>Load at 3V3</th><th>Where it comes from</th></tr></thead>
+  <tbody>
+    <tr><td class="n">S0-peak</td><td>BLE transmitting, CAN dominant</td><td class="n">193 mA</td><td>176 mA BLE TX at 0 dBm (Table 5-8) + 17 mA transceiver dominant, max</td></tr>
+    <tr><td class="n">S0</td><td>Connected, CAN rail up</td><td class="n">24.4 mA</td><td>The power budget's §9 best case</td></tr>
+    <tr><td class="n">S1</td><td>Advertising, CAN rail cut</td><td class="n">1.74 mA</td><td>Light sleep 240 µA (Table 5-10) + 1.5 mA advertising</td></tr>
+    <tr><td class="n">S2</td><td>Deep sleep, rail held up</td><td class="n">8 µA</td><td>Table 5-10, RTC memory and RTC peripherals powered</td></tr>
+    <tr><td class="n">S3</td><td>Parked, rail collapsed</td><td class="n">0</td><td>Nothing is powered</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note warn">
+  <h4>Before anything else: do not put a Nano ESP32 on A10</h4>
+  <p>The Arduino Nano ESP32 steps VIN down with an <strong>MP2322GQH</strong>, and Arduino specifies the VIN pin at <strong>5–18 V</strong>. A10 is a car's permanent battery line. It sits at 9–16 V in the service manual, but a load dump on a 12 V system is conventionally specified at <strong>35 V</strong> even <em>after</em> the alternator's centralised suppression, and an unsuppressed one is far worse. 18 V is not a margin, it is a coin toss.</p>
+  <p>This is also why the board can never reach the numbers on this page even with perfect firmware: its always-on power LED alone is roughly 1–3 mA, which is <strong>two to three orders of magnitude</strong> above the S3 floor. The supply below is designed for the module-on-a-board version; §09 says what to do with the Nano in the meantime.</p>
+</div>
+
+<h2><span class="num">02</span> The chain</h2>
+<p class="sub">Six stages. The fifth one is the design; the rest is the environment it has to survive.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 275" role="img" aria-label="Block diagram. Battery pin A10 goes through a 500 milliamp fuse, a reverse-polarity P-FET, a transient clamp and a pi filter into the LMR36506 buck converter, which produces the 3.3 volt rail for the ESP32. A gated branch off that rail feeds the CAN transceiver. The ignition pin A8 drives the converter's enable pin through a divider, and a firmware hold line from the ESP32 joins the same enable node.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0,1 L9,5 L0,9 z" fill="currentColor"></path>
+        </marker>
+      </defs>
+
+      <text x="4" y="20" class="net">A8 IGN</text>
+      <text x="4" y="33" class="pin">&lt;1 V off · 9–16 V on</text>
+      <line x1="118" y1="23" x2="142" y2="23" class="sch"></line>
+      <rect class="blk" x="148" y="6" width="104" height="34" rx="3"></rect>
+      <text x="200" y="21" text-anchor="middle" class="blktx">R2 / R3</text>
+      <text x="200" y="33" text-anchor="middle" class="blksub">÷ 5.65 divider</text>
+
+      <line x1="252" y1="23" x2="620" y2="23" class="sch"></line>
+      <circle cx="620" cy="23" r="3" class="sch-f"></circle>
+      <line x1="620" y1="23" x2="620" y2="48" class="sch" marker-end="url(#ar)"></line>
+      <text x="452" y="17" text-anchor="middle" class="val">EN — the car decides whether this supply exists</text>
+
+      <text x="4" y="70" class="net">A10 BATT</text>
+      <text x="4" y="96" class="pin">9–16 V, always</text>
+      <circle cx="16" cy="83" r="3.5" class="sch-b"></circle>
+      <line x1="20" y1="83" x2="54" y2="83" class="sch" marker-end="url(#ar)"></line>
+
+      <rect class="blk" x="60" y="62" width="78" height="42" rx="3"></rect>
+      <text x="99" y="80" text-anchor="middle" class="blktx">F1</text>
+      <text x="99" y="94" text-anchor="middle" class="blksub">500 mA</text>
+      <line x1="138" y1="83" x2="152" y2="83" class="sch" marker-end="url(#ar)"></line>
+
+      <rect class="blk" x="156" y="62" width="92" height="42" rx="3"></rect>
+      <text x="202" y="80" text-anchor="middle" class="blktx">Q1</text>
+      <text x="202" y="94" text-anchor="middle" class="blksub">reverse polarity</text>
+      <line x1="248" y1="83" x2="262" y2="83" class="sch" marker-end="url(#ar)"></line>
+
+      <rect class="blk" x="266" y="62" width="92" height="42" rx="3"></rect>
+      <text x="312" y="80" text-anchor="middle" class="blktx">D1</text>
+      <text x="312" y="94" text-anchor="middle" class="blksub">SMBJ36A clamp</text>
+      <line x1="358" y1="83" x2="372" y2="83" class="sch" marker-end="url(#ar)"></line>
+
+      <rect class="blk" x="376" y="62" width="76" height="42" rx="3"></rect>
+      <text x="414" y="80" text-anchor="middle" class="blktx">π filter</text>
+      <text x="414" y="94" text-anchor="middle" class="blksub">L2, C1–C3</text>
+      <line x1="452" y1="83" x2="466" y2="83" class="sch" marker-end="url(#ar)"></line>
+
+      <rect x="470" y="52" width="190" height="62" rx="3" fill="var(--accent-bg)" stroke="var(--accent)" stroke-width="1.8"></rect>
+      <text x="565" y="76" text-anchor="middle" class="blktx">U1 · LMR36506R3</text>
+      <text x="565" y="91" text-anchor="middle" class="blksub">3.3 V fixed, PFM</text>
+      <text x="565" y="105" text-anchor="middle" class="blksub">6.5 µA on · 0.5 µA off</text>
+
+      <line x1="565" y1="114" x2="565" y2="146" class="sch"></line>
+      <line x1="300" y1="146" x2="690" y2="146" class="sch" stroke-width="2.2"></line>
+      <circle cx="565" cy="146" r="3" class="sch-f"></circle>
+      <text x="698" y="143" class="net">3V3</text>
+
+      <line x1="370" y1="146" x2="370" y2="172" class="sch" marker-end="url(#ar)"></line>
+      <circle cx="370" cy="146" r="3" class="sch-f"></circle>
+      <rect class="blk" x="300" y="176" width="140" height="42" rx="3"></rect>
+      <text x="370" y="194" text-anchor="middle" class="blktx">ESP32-S3</text>
+      <text x="370" y="208" text-anchor="middle" class="blksub">always on the rail</text>
+
+      <line x1="590" y1="146" x2="590" y2="172" class="sch" marker-end="url(#ar)"></line>
+      <circle cx="590" cy="146" r="3" class="sch-f"></circle>
+      <rect x="500" y="176" width="180" height="42" rx="3" fill="var(--warn-bg)" stroke="var(--warn)" stroke-width="1.6"></rect>
+      <text x="590" y="194" text-anchor="middle" class="blktx">Q2 → SN65HVD230</text>
+      <text x="590" y="208" text-anchor="middle" class="blksub">gated CAN rail</text>
+
+      <path d="M370,218 v30 H736 V23 H626" class="sch" stroke-dasharray="4 3"></path>
+      <text x="392" y="264" class="val">HOLD (RTC GPIO) — firmware joins the same enable node and outlives the key</text>
+    </svg>
+  </div>
+  <figcaption><b>The ignition line is the architecture.</b> A8 goes to the converter's enable pin, not to the power path — so when the car is parked, the whole supply is switched off at the silicon and the only current left is leakage. The dashed line is the firmware's veto: an ESP32 that wants to outlive the ignition can hold its own rail up, and let go when it is done.</figcaption>
+</figure>
+
+<h2><span class="num">03</span> Stages 1–4: surviving the car</h2>
+<p class="sub">Fuse, reverse polarity, transient clamp, filter. The interesting decision here is what <em>not</em> to clamp.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Schematic of the protection front end. From connector pin A10 a 500 milliamp fuse feeds the drain of P-channel MOSFET Q1, whose gate is pulled to ground through a 1 megohm resistor and clamped to the source by a 15 volt zener. The source becomes the protected rail, where an SMBJ36A TVS clamps to ground, followed by a 10 microhenry inductor and 2.2 microfarad capacitors forming a pi filter into the converter input.">
+
+      <text x="14" y="60" class="net">A10</text>
+      <line x1="14" y1="68" x2="14" y2="86" class="sch"></line>
+      <circle cx="14" cy="86" r="3.5" class="sch-b"></circle>
+      <line x1="14" y1="86" x2="52" y2="86" class="sch"></line>
+
+      <rect class="sch-b" x="52" y="79.5" width="38" height="13" rx="2"></rect>
+      <line x1="58" y1="86" x2="84" y2="86" class="sch" stroke-width="1.2"></line>
+      <text x="71" y="70" text-anchor="middle" class="ref">F1</text>
+      <text x="71" y="110" text-anchor="middle" class="val">500 mA</text>
+      <line x1="90" y1="86" x2="150" y2="86" class="sch"></line>
+
+      <g transform="rotate(90 168 86)">
+        <path d="M162,73 v26" class="sch"></path>
+        <path d="M144,86 h18" class="sch"></path>
+        <path d="M168,73 v8 M168,82 v8 M168,91 v8" class="sch"></path>
+        <path d="M168,77 h14 M182,77 v-16" class="sch"></path>
+        <path d="M168,95 h14 M182,95 v16" class="sch"></path>
+        <path d="M168,86 h14" class="sch"></path>
+        <path d="M171,82 v8 l7,-4 z" class="sch-f"></path>
+      </g>
+      <text x="150" y="46" class="ref">Q1</text>
+      <text x="150" y="58" class="val">DMP6023LE</text>
+      <text x="150" y="128" class="val">P-ch, −60 V</text>
+      <text x="118" y="80" class="pin">D</text>
+      <text x="212" y="80" class="pin">S</text>
+      <text x="168" y="126" class="pin">G</text>
+
+      <line x1="186" y1="86" x2="250" y2="86" class="sch"></line>
+      <circle cx="250" cy="86" r="3" class="sch-f"></circle>
+
+      <line x1="168" y1="104" x2="168" y2="150" class="sch"></line>
+      <circle cx="168" cy="150" r="3" class="sch-f"></circle>
+      <line x1="168" y1="150" x2="230" y2="150" class="sch"></line>
+      <path d="M230,143 l0,14 l12,-7 z" class="sch-f"></path>
+      <path d="M242,142 v16 M242,142 h-5 M242,158 h5" class="sch"></path>
+      <line x1="242" y1="150" x2="250" y2="150" class="sch"></line>
+      <line x1="250" y1="150" x2="250" y2="86" class="sch"></line>
+      <text x="236" y="176" text-anchor="middle" class="ref">DZ1</text>
+      <text x="236" y="188" text-anchor="middle" class="val">BZX84C15</text>
+
+      <rect class="sch-b" x="161.5" y="182" width="13" height="34" rx="2"></rect>
+      <line x1="168" y1="150" x2="168" y2="182" class="sch"></line>
+      <line x1="168" y1="216" x2="168" y2="244" class="sch"></line>
+      <text x="130" y="196" class="ref">R1</text>
+      <text x="130" y="208" class="val">1 M</text>
+      <path d="M168,244 v6 M161,250 h14 M163.5,254 h9 M166,258 h4" class="sch"></path>
+
+      <line x1="250" y1="86" x2="330" y2="86" class="sch"></line>
+      <circle cx="330" cy="86" r="3" class="sch-f"></circle>
+      <text x="292" y="72" text-anchor="middle" class="net">V_PROT</text>
+
+      <line x1="330" y1="86" x2="330" y2="140" class="sch"></line>
+      <path d="M323,140 l14,0 l-7,12 z" class="sch-f"></path>
+      <path d="M322,152 h16 M322,152 v5 M338,152 v-5" class="sch"></path>
+      <line x1="330" y1="152" x2="330" y2="180" class="sch"></line>
+      <text x="348" y="146" class="ref">D1</text>
+      <text x="348" y="158" class="val">SMBJ36A</text>
+      <path d="M330,180 v6 M323,186 h14 M325.5,190 h9 M328,194 h4" class="sch"></path>
+
+      <line x1="330" y1="86" x2="400" y2="86" class="sch"></line>
+      <circle cx="400" cy="86" r="3" class="sch-f"></circle>
+      <line x1="400" y1="86" x2="400" y2="140" class="sch"></line>
+      <path d="M389,140 h22 M389,150 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="400" y1="150" x2="400" y2="180" class="sch"></line>
+      <text x="416" y="140" class="ref">C1</text>
+      <text x="416" y="152" class="val">2.2 µF/100 V</text>
+      <path d="M400,180 v6 M393,186 h14 M395.5,190 h9 M398,194 h4" class="sch"></path>
+
+      <line x1="400" y1="86" x2="470" y2="86" class="sch"></line>
+      <path d="M470,86 q9,-13 18,0 q9,-13 18,0 q9,-13 18,0" class="sch"></path>
+      <line x1="524" y1="86" x2="580" y2="86" class="sch"></line>
+      <text x="497" y="66" text-anchor="middle" class="ref">L2</text>
+      <text x="497" y="110" text-anchor="middle" class="val">10 µH</text>
+
+      <circle cx="580" cy="86" r="3" class="sch-f"></circle>
+      <line x1="580" y1="86" x2="580" y2="140" class="sch"></line>
+      <path d="M569,140 h22 M569,150 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="580" y1="150" x2="580" y2="180" class="sch"></line>
+      <text x="596" y="140" class="ref">C2</text>
+      <text x="596" y="152" class="val">2.2 µF/100 V</text>
+      <path d="M580,180 v6 M573,186 h14 M575.5,190 h9 M578,194 h4" class="sch"></path>
+
+      <line x1="580" y1="86" x2="646" y2="86" class="sch"></line>
+      <circle cx="646" cy="86" r="3" class="sch-f"></circle>
+      <line x1="646" y1="86" x2="646" y2="140" class="sch"></line>
+      <path d="M635,140 h22 M635,150 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="646" y1="150" x2="646" y2="180" class="sch"></line>
+      <text x="662" y="140" class="ref">C3</text>
+      <text x="662" y="152" class="val">100 nF</text>
+      <path d="M646,180 v6 M639,186 h14 M641.5,190 h9 M644,194 h4" class="sch"></path>
+
+      <line x1="646" y1="86" x2="716" y2="86" class="sch"></line>
+      <text x="722" y="83" class="net">VIN</text>
+      <text x="722" y="96" class="pin">to U1</text>
+
+      <text x="14" y="248" class="net">A14</text>
+      <line x1="14" y1="256" x2="14" y2="266" class="sch"></line>
+      <circle cx="14" cy="266" r="3.5" class="sch-b"></circle>
+      <line x1="14" y1="266" x2="60" y2="266" class="sch"></line>
+      <path d="M60,266 v-6 M53,260 h14 M55.5,256 h9 M58,252 h4" class="sch"></path>
+      <text x="76" y="270" class="val">chassis ground</text>
+    </svg>
+  </div>
+  <figcaption><b>Q1 is drain-to-battery, source-to-load.</b> That orientation is the one that blocks: reverse the harness and the body diode is reverse-biased and V<sub>GS</sub> collapses to zero, so nothing conducts and no fuse dies. The opposite orientation — the one that looks equally plausible — leaves the body diode forward-biased straight into your ground.</figcaption>
+</figure>
+
+<h3>The load dump decision</h3>
+
+<p>The instinct is to clamp the transient. The arithmetic says don't. ISO 7637-2 pulse 5b with centralised suppression is a <strong>400 ms</strong> event with a source impedance of 0.5–4 Ω. If a TVS breaks down into that, it has to absorb</p>
+
+<div class="calc">35 V source, 2 Ω, clamp at 30 V  →  I = (35 − 30) / 2 = <b>2.5 A</b>
+                                    P = 30 V × 2.5 A = <b>75 W</b>
+                                    E = 75 W × 0.4 s = <span class="r">30 J</span>
+
+SMBJ series rating: 600 W at 10/1000 µs  ≈  <span class="g">0.6 J</span></div>
+
+<p>Fifty times over. No SMB-package part survives that, and neither does an SMC. So the clamp is chosen to <em>stay out of the way</em> of load dump, and the converter is chosen to ride it out on its own voltage rating instead:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Event</th><th>Line voltage</th><th>D1 SMBJ36A</th><th>U1 LMR36506</th></tr></thead>
+  <tbody>
+    <tr><td>Normal, engine running</td><td class="n">14.4 V</td><td>off (V<sub>BR</sub> ≥ 40 V)</td><td class="ok">regulating</td></tr>
+    <tr><td>Top of connector spec</td><td class="n">16.0 V</td><td>off</td><td class="ok">regulating</td></tr>
+    <tr><td>24 V jump start, 60 s</td><td class="n">24.0 V</td><td>off — below V<sub>BR</sub> min</td><td class="ok">regulating</td></tr>
+    <tr><td>Load dump, suppressed</td><td class="n">35.0 V</td><td class="ok">off — this is the point</td><td class="ok">regulating; f<sub>SW</sub> folds back</td></tr>
+    <tr><td>Fast pulse, e.g. 2a</td><td class="n">≥ 50 V</td><td class="mid">clamps at ≤ 58.1 V</td><td class="mid">58.1 V vs 70 V abs max</td></tr>
+    <tr><td>Negative pulse / reverse</td><td class="n">&lt; 0 V</td><td>—</td><td class="ok">Q1 blocks</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>SMBJ36A: V<sub>RWM</sub> 36 V, V<sub>BR</sub> 40.0–44.2 V at 1 mA, V<sub>C</sub> 58.1 V max at 10.4 A. The clamp sits <strong>11.9 V below</strong> the LMR36506's 70 V absolute maximum, and its 36 V standoff sits <strong>1 V above</strong> the load dump it is deliberately ignoring. Both margins are the point of the part choice.</p>
+
+<h3>Why the gate clamp costs nothing</h3>
+
+<p>Q1 sees V<sub>GS</sub> = −V<sub>IN</sub>, so a 35 V line would put −35 V on a ±20 V gate. DZ1 clamps it. The elegant part is <em>when</em> it draws current:</p>
+
+<div class="calc">V_IN = 12.6 V (parked)    zener at 13.8–15.6 V → <span class="g">not conducting</span>, leakage only, &lt; 100 nA
+V_IN = 16.0 V (spec max)  I = (16.0 − 13.8) / 1 M = <b>2.2 µA</b>  ← only with the engine running
+V_IN = 35.0 V (dump)      I = (35.0 − 13.8) / 1 M = <b>21 µA</b>   ← transient, V_GS held at −15 V</div>
+
+<p>The clamp is self-gating: it conducts only above about 14 V, which only happens when an alternator is turning. When the car is parked — the only state where microamps matter — it contributes leakage and nothing else. The same trick makes the enable divider free, for the same reason.</p>
+
+<h2><span class="num">04</span> Stage 5: the converter</h2>
+<p class="sub">LMR36506R3RPER. The variant letters matter more than the part number.</p>
+
+<p>The requirement that eliminates almost everything is not the output current, it is the <em>combination</em>: 3.3 V fixed, hundreds of milliamps, single-digit microamps at no load, and enough input rating to shrug off 35 V. Four parts got seriously considered:</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Part</th><th>V<sub>IN</sub></th><th>I<sub>OUT</sub></th><th>No-load I<sub>Q</sub></th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td class="n">TPS62177</td><td class="n">4.75 – 28 V</td><td class="n">500 mA</td><td class="n">4.8 µA</td><td class="over">28 V. A suppressed load dump is 35 V</td></tr>
+    <tr><td class="n">LMR36006-Q1</td><td class="n">4.2 – 60 V</td><td class="n">600 mA</td><td class="n">26 µA</td><td class="over">Its 3.3 V fixed variant is <strong>FPWM only</strong>; the 26 µA is spec'd “PFM variant only”. Forced PWM switches at no load</td></tr>
+    <tr><td class="n">LM5166</td><td class="n">3 – 65 V</td><td class="n">500 mA</td><td class="n">9.7 µA</td><td class="mid">Genuinely good. Beaten on I<sub>Q</sub> and superseded by TI's own recommendation</td></tr>
+    <tr><td class="n"><strong>LMR36506R3</strong></td><td class="n">3 – 65 V<br>70 V abs</td><td class="n">600 mA</td><td class="n"><strong>6.5 µA</strong></td><td class="ok">Chosen</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note key">
+  <h4>Read the ordering table, not the front page</h4>
+  <p>The LMR36506 family ships five variants and only some do what the headline says. <code>LMR36506RF3RPER</code> and <code>LMR36506R3RPER</code> are <em>both</em> 3.3 V fixed with an RT pin — but the <code>F</code> means <strong>default FPWM at light load</strong>, which keeps the converter switching at no load and throws away the entire sleep argument. The part to order is <code>LMR36506R3RPER</code>: 3.3 V fixed, <strong>default PFM at light load</strong>, adjustable f<sub>SW</sub>.</p>
+  <p>The same trap bit the LMR36006-Q1, where the only PFM variant is the 400 kHz adjustable one. Getting this wrong is silent — the board works, it just draws milliamps while it idles.</p>
+</div>
+
+<p>Two figures make the choice. <strong>6.5 µA</strong> is the datasheet's own system-level number (I<sub>SUPPLY</sub>, V<sub>IN</sub> 13.5 V, V<sub>OUT</sub> 3.3 V, I<sub>OUT</sub> = 0, PFM) — not a component I<sub>Q</sub> you have to build a model around. And the fixed-output variant takes its bias from the output rather than the input, which is why the VIN-pin current is only 0.672 µA:</p>
+
+<div class="calc">I from VIN pin   0.25 / <b>0.672</b> / 1.05 µA      min/typ/max at 13.5 V
+I into VOUT/BIAS   14 / <b>17</b>   / 22   µA      reflected: 17 µA × 3.3 V / (0.7 × 13.5 V) ≈ <b>5.9 µA</b>
+                                          ─────────────────────
+                                          total ≈ <b>6.6 µA</b>  vs datasheet I_SUPPLY <span class="g">6.5 µA</span>
+
+Shutdown, EN low   —   / <b>0.5</b>  / 1.1  µA      at 13.5 V</div>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 340" role="img" aria-label="Schematic of the LMR36506 converter with its enable network. The VIN pin takes the filtered input. The RT pin is tied to ground for 2.2 megahertz. A 6.8 microhenry inductor from the SW pin feeds three 22 microfarad output capacitors to make the 3.3 volt rail, which also returns to the VOUT slash BIAS pin. The EN pin is driven from a 5.62 megohm and 1.21 megohm divider off the ignition line, and separately from an ESP32 GPIO through a Schottky diode.">
+
+      <rect x="286" y="72" width="176" height="150" rx="4" fill="var(--accent-bg)" stroke="var(--accent)" stroke-width="1.8"></rect>
+      <text x="374" y="132" text-anchor="middle" class="blktx">U1</text>
+      <text x="374" y="150" text-anchor="middle" class="blktx">LMR36506</text>
+      <text x="374" y="166" text-anchor="middle" class="blksub">R3RPER · 3.3 V fixed</text>
+      <text x="374" y="180" text-anchor="middle" class="blksub">PFM at light load</text>
+
+      <text x="292" y="98" class="pin">VIN</text>
+      <line x1="286" y1="94" x2="240" y2="94" class="sch"></line>
+      <circle cx="240" cy="94" r="3" class="sch-f"></circle>
+      <line x1="240" y1="94" x2="180" y2="94" class="sch"></line>
+      <text x="130" y="91" class="net">VIN</text>
+      <text x="130" y="104" class="pin">from §03</text>
+      <line x1="240" y1="94" x2="240" y2="130" class="sch"></line>
+      <path d="M229,130 h22 M229,140 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="240" y1="140" x2="240" y2="166" class="sch"></line>
+      <text x="254" y="132" class="ref">C4</text>
+      <text x="254" y="144" class="val">4.7 µF/100 V</text>
+      <path d="M240,166 v6 M233,172 h14 M235.5,176 h9 M238,180 h4" class="sch"></path>
+
+      <text x="292" y="128" class="pin">EN</text>
+      <line x1="286" y1="124" x2="230" y2="124" class="sch"></line>
+      <circle cx="230" cy="124" r="3" class="sch-f"></circle>
+
+      <line x1="230" y1="124" x2="140" y2="124" class="sch"></line>
+      <circle cx="140" cy="124" r="3" class="sch-f"></circle>
+      <rect class="sch-b" x="133.5" y="62" width="13" height="34" rx="2"></rect>
+      <line x1="140" y1="124" x2="140" y2="96" class="sch"></line>
+      <line x1="140" y1="62" x2="140" y2="36" class="sch"></line>
+      <text x="98" y="76" class="ref">R2</text>
+      <text x="98" y="88" class="val">5.62 M</text>
+      <text x="112" y="30" class="net">A8 IGN</text>
+
+      <rect class="sch-b" x="133.5" y="152" width="13" height="34" rx="2"></rect>
+      <line x1="140" y1="124" x2="140" y2="152" class="sch"></line>
+      <line x1="140" y1="186" x2="140" y2="212" class="sch"></line>
+      <text x="98" y="166" class="ref">R3</text>
+      <text x="98" y="178" class="val">1.21 M</text>
+      <path d="M140,212 v6 M133,218 h14 M135.5,222 h9 M138,226 h4" class="sch"></path>
+
+      <line x1="230" y1="124" x2="230" y2="152" class="sch"></line>
+      <path d="M219,152 h22 M219,162 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="230" y1="162" x2="230" y2="188" class="sch"></line>
+      <text x="244" y="156" class="ref">C5</text>
+      <text x="244" y="168" class="val">100 pF</text>
+      <path d="M230,188 v6 M223,194 h14 M225.5,198 h9 M228,202 h4" class="sch"></path>
+
+      <path d="M56,268 h30" class="sch"></path>
+      <text x="10" y="265" class="net">HOLD</text>
+      <text x="10" y="278" class="pin">RTC GPIO</text>
+      <path d="M86,261 l0,14 l12,-7 z" class="sch-f"></path>
+      <path d="M98,260 v16 M98,260 h-4 M98,276 h4" class="sch"></path>
+      <line x1="98" y1="268" x2="186" y2="268" class="sch"></line>
+      <line x1="186" y1="268" x2="186" y2="124" class="sch"></line>
+      <circle cx="186" cy="124" r="3" class="sch-f"></circle>
+      <text x="100" y="292" class="ref">D2</text>
+      <text x="120" y="292" class="val">BAT54 · lets firmware outlive the key</text>
+
+      <text x="292" y="158" class="pin">RT</text>
+      <line x1="286" y1="154" x2="256" y2="154" class="sch"></line>
+      <line x1="256" y1="154" x2="256" y2="170" class="sch"></line>
+      <path d="M256,170 v6 M249,176 h14 M251.5,180 h9 M254,184 h4" class="sch"></path>
+      <text x="200" y="150" class="val">2.2 MHz</text>
+
+      <text x="456" y="98" text-anchor="end" class="pin">BOOT</text>
+      <line x1="462" y1="94" x2="500" y2="94" class="sch"></line>
+      <path d="M500,83 v22 M510,83 v22" class="sch" stroke-width="1.8"></path>
+      <line x1="510" y1="94" x2="536" y2="94" class="sch"></line>
+      <line x1="536" y1="94" x2="536" y2="140" class="sch"></line>
+      <text x="496" y="72" class="ref">C6</text>
+      <text x="516" y="72" class="val">100 nF</text>
+
+      <text x="456" y="144" text-anchor="end" class="pin">SW</text>
+      <line x1="462" y1="140" x2="536" y2="140" class="sch"></line>
+      <circle cx="536" cy="140" r="3" class="sch-f"></circle>
+      <line x1="536" y1="140" x2="556" y2="140" class="sch"></line>
+      <path d="M556,140 q10,-14 20,0 q10,-14 20,0 q10,-14 20,0" class="sch"></path>
+      <line x1="616" y1="140" x2="648" y2="140" class="sch"></line>
+      <text x="586" y="120" text-anchor="middle" class="ref">L1</text>
+      <text x="586" y="164" text-anchor="middle" class="val">6.8 µH · XAL4030</text>
+
+      <circle cx="648" cy="140" r="3" class="sch-f"></circle>
+      <line x1="648" y1="140" x2="732" y2="140" class="sch" stroke-width="2.2"></line>
+      <text x="700" y="128" class="net">3V3</text>
+
+      <line x1="648" y1="140" x2="648" y2="182" class="sch"></line>
+      <path d="M637,182 h22 M637,192 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="648" y1="192" x2="648" y2="218" class="sch"></line>
+      <text x="664" y="184" class="ref">C7–C9</text>
+      <text x="664" y="196" class="val">3 × 22 µF/10 V</text>
+      <path d="M648,218 v6 M641,224 h14 M643.5,228 h9 M646,232 h4" class="sch"></path>
+
+      <text x="456" y="200" text-anchor="end" class="pin">VOUT/BIAS</text>
+      <line x1="462" y1="196" x2="500" y2="196" class="sch"></line>
+      <line x1="500" y1="196" x2="500" y2="256" class="sch"></line>
+      <line x1="500" y1="256" x2="700" y2="256" class="sch"></line>
+      <line x1="700" y1="256" x2="700" y2="140" class="sch"></line>
+      <circle cx="700" cy="140" r="3" class="sch-f"></circle>
+      <text x="516" y="272" class="val">fixed variant takes its bias from the output — the reason VIN draws 0.672 µA</text>
+
+      <text x="374" y="238" text-anchor="middle" class="pin">GND</text>
+      <line x1="374" y1="222" x2="374" y2="244" class="sch"></line>
+      <path d="M374,244 v6 M367,250 h14 M369.5,254 h9 M372,258 h4" class="sch"></path>
+
+      <text x="292" y="194" class="pin">VCC</text>
+      <line x1="286" y1="190" x2="262" y2="190" class="sch"></line>
+      <line x1="262" y1="190" x2="262" y2="202" class="sch"></line>
+      <path d="M251,202 h22 M251,212 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="262" y1="212" x2="262" y2="228" class="sch"></line>
+      <path d="M262,228 v6 M255,234 h14 M257.5,238 h9 M260,242 h4" class="sch"></path>
+      <text x="206" y="194" class="val">C10 · 1 µF</text>
+    </svg>
+  </div>
+  <figcaption><b>Nine components around the converter, and two of them are the whole sleep story.</b> R2/R3 tie enable to the ignition line; D2 lets the ESP32 hold enable high after the key is out. Everything else is the manufacturer's reference design with the values recomputed for 2.2 MHz.</figcaption>
+</figure>
+
+<h3>The passive values, computed</h3>
+
+<p>Inductor from TI's equation 7 with K = 0.3, at the automotive nominal rather than the datasheet's 24 V:</p>
+
+<div class="calc">L = (V_IN − V_OUT)/(f_SW · K · I_OUT(max)) × V_OUT/V_IN
+
+  at 13.5 V:  (13.5 − 3.3)/(2.2M × 0.3 × 0.6) × 3.3/13.5 = <b>6.30 µH</b>
+  at 24.0 V:  (24.0 − 3.3)/(2.2M × 0.3 × 0.6) × 3.3/24.0 = <b>7.19 µH</b>
+  standard value chosen                                    <b>6.8 µH</b>
+
+  L_MIN for subharmonic stability (eq. 8) = 1.5 × 3.3/2.2M = 2.25 µH   <span class="g">OK, 3.0× above</span>
+
+ripple across the whole input range:
+   9.0 V → 140 mA (23.3%)     13.5 V → 167 mA (27.8%)     16.0 V → 175 mA (29.2%)
+                                                          <span class="g">all inside the 20–40% target</span>
+
+worst case, 35 V load dump: D = 0.094, t_ON needed at 2.2 MHz = 42.9 ns
+   below t_ON-MIN (80 ns max) → device folds f_SW back to ~1.2–1.7 MHz
+   ripple rises to 373 mA, I_peak at full load = <b>0.786 A</b>
+   XAL4030-682ME I_sat = <b>3.6 A</b>, high-side limit I_SC = 1.11 A max   <span class="g">3.2× margin</span></div>
+
+<p>The output capacitor is sized by the BLE transmit step, not by ripple. Worst case is a transmit burst at 0 dBm on top of a dominant CAN bit, from an idling rail:</p>
+
+<div class="calc">step = 176 mA (BLE TX, Table 5-8) + 17 mA (transceiver dominant) − 10 mA (idle) = <b>183 mA</b>
+
+C_OUT = 3 × 22 µF = 66 µF nominal
+        × 0.64 DC-bias derating at 3.3 V on a 10 V X5R part = <b>42.2 µF effective</b>
+
+droop over a 10 µs loop recovery = 183 mA × 10 µs / 42.2 µF = <b>43.3 mV</b>
+
+worst rail = 3.3 V × (1 − 1.5%) − 43.3 mV = <b>3.207 V</b>
+ESP32-S3 minimum                            3.000 V
+                                            ───────
+margin                                      <span class="g">207 mV  (6.9%)</span>
+
+high side  = 3.3 V × (1 + 2.5%) = 3.383 V  vs 3.6 V absolute max → <span class="g">218 mV</span>
+steady-state ripple = ΔI_L/(8 · f_SW · C) = <b>224 µV</b>  — irrelevant next to the above</div>
+
+<p>66 µF is well inside the datasheet's ceiling of ten times the design value. The DC-bias derating is the term people forget: a 22 µF 10 V X5R at 3.3 V is not 22 µF, and using the nameplate figure here would have hidden a third of the droop.</p>
+
+<h2><span class="num">05</span> Where the switch goes</h2>
+<p class="sub">This is the section that answers the question. Everything else is competent; this is the part that is decisive.</p>
+
+<p>A regulator's sleep current is the wrong thing to optimise. Even a superb one costs 6.5 µA with its rail up. The question worth asking is whether the rail needs to be up at all — and on this connector the car answers it for you, because <strong>A8 already tells you whether anybody is in the car</strong>.</p>
+
+<p>So EN is driven from A8 through a divider, and the enable threshold is a real designed value rather than whatever the pin happens to do:</p>
+
+<div class="calc">R2 = 5.62 M, R3 = 1.21 M (E96, 1%)   ratio = 0.17716,  1% spread 0.17426…0.18009
+V_EN thresholds, LMR36506:  1.16 / 1.263 / 1.36 V rising,  hysteresis 0.30 / 0.35 / 0.40 V
+
+turn-on threshold   typ <b>7.13 V</b>     worst case  <b>6.44 … 7.80 V</b>
+turn-off threshold  typ <b>5.15 V</b>     input-referred hysteresis <b>1.98 V</b>
+
+  ↑ always enabled by 7.80 V, comfortably under the connector's 9 V minimum   <span class="g">OK</span>
+  ↑ never enabled by a flat battery below 6.4 V                               <span class="g">OK</span>
+
+divider current, ignition ON:    14.4 V → <b>2.11 µA</b>     16 V → 2.34 µA
+divider current, ignition OFF:   &lt;1 V   → <span class="g">≈ 0</span>   ← the divider is self-gating
+V_EN during a 35 V load dump:    6.20 V  vs EN absolute max 70 V              <span class="g">OK</span></div>
+
+<p>The divider costs nothing when parked for the same reason the gate clamp does: the line it hangs on is at less than a volt. And the large enable hysteresis — 1.98 V referred to the input — is a gift here rather than a nuisance, because it means a cranking dip on the ignition line will not chatter the rail.</p>
+
+<div class="note good">
+  <h4>D2 is the interesting component</h4>
+  <p>An RTC GPIO through a Schottky into the same EN node lets the firmware <strong>hold its own rail up</strong> after the ignition drops — to finish a session, flush a log, or keep advertising for a while. <code>rtc_gpio_hold_en()</code> latches the pin through deep sleep, so the hold survives the ESP32 going to 8 µA.</p>
+  <p>It can only ever <em>extend</em>, never start: the GPIO is unpowered when the rail is down, so the ignition is the only thing that can bring the supply up. That asymmetry is exactly the safe one. And the failure mode is bounded by construction — a firmware hang that leaves HOLD asserted forever costs <strong>11.4 µA</strong>, which is 8.2 mAh a month. There is no version of this that flattens a battery.</p>
+</div>
+
+<div class="calc">HOLD asserted: GPIO 3.3 V − 0.3 V Schottky = 3.0 V at EN
+  current drawn from the 3V3 rail = 3.0/1.21M + 3.0/5.62M = <b>3.01 µA</b></div>
+
+<h2><span class="num">06</span> Stage 6: the CAN rail</h2>
+<p class="sub">370 µA of transceiver standby would be 57× the converter. It gets its own switch.</p>
+
+<p>The SN65HVD230's standby mode is 370 µA typical, 600 µA max. Against a 24 mA node that is a rounding error; against a 6.5 µA converter it is the entire budget. One P-FET removes it.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 250" role="img" aria-label="Schematic of the switched CAN rail. A P-channel MOSFET Q2 passes 3.3 volts to the transceiver rail, with a 1 megohm pull-up from gate to source so the default state is off, and an ESP32 GPIO pulling the gate low to switch on. The transceiver's CANH and CANL go to connector pins A17 and A7, and TXD and RXD reach the ESP32 through 1 kilohm series resistors.">
+
+      <line x1="14" y1="70" x2="86" y2="70" class="sch" stroke-width="2.2"></line>
+      <text x="14" y="60" class="net">3V3</text>
+      <circle cx="86" cy="70" r="3" class="sch-f"></circle>
+
+      <g transform="rotate(90 128 70)">
+        <path d="M122,57 v26" class="sch"></path>
+        <path d="M104,70 h18" class="sch"></path>
+        <path d="M128,57 v8 M128,66 v8 M128,75 v8" class="sch"></path>
+        <path d="M128,61 h14 M142,61 v-16" class="sch"></path>
+        <path d="M128,79 h14 M142,79 v16" class="sch"></path>
+        <path d="M128,70 h14" class="sch"></path>
+        <path d="M131,66 v8 l7,-4 z" class="sch-f"></path>
+      </g>
+      <text x="108" y="34" class="ref">Q2</text>
+      <text x="108" y="46" class="val">DMG2301L</text>
+      <text x="94" y="66" class="pin">S</text>
+      <text x="166" y="66" class="pin">D</text>
+
+      <line x1="86" y1="70" x2="86" y2="126" class="sch"></line>
+      <rect class="sch-b" x="79.5" y="126" width="13" height="34" rx="2"></rect>
+      <line x1="86" y1="160" x2="86" y2="180" class="sch"></line>
+      <line x1="86" y1="180" x2="128" y2="180" class="sch"></line>
+      <line x1="128" y1="180" x2="128" y2="88" class="sch"></line>
+      <circle cx="128" cy="180" r="3" class="sch-f"></circle>
+      <text x="44" y="140" class="ref">R4</text>
+      <text x="44" y="152" class="val">1 M</text>
+      <text x="20" y="196" class="val">default OFF — an unpowered or undriven GPIO cannot</text>
+      <text x="20" y="208" class="val">accidentally leave the transceiver energised</text>
+
+      <line x1="128" y1="180" x2="208" y2="180" class="sch"></line>
+      <text x="216" y="177" class="net">CAN_EN</text>
+      <text x="216" y="190" class="pin">GPIO, low = on</text>
+
+      <line x1="146" y1="70" x2="230" y2="70" class="sch" stroke-width="2.2"></line>
+      <circle cx="230" cy="70" r="3" class="sch-f"></circle>
+      <text x="176" y="60" class="net">CAN_3V3</text>
+      <line x1="230" y1="70" x2="230" y2="98" class="sch"></line>
+      <path d="M219,98 h22 M219,108 h22" class="sch" stroke-width="1.8"></path>
+      <line x1="230" y1="108" x2="230" y2="128" class="sch"></line>
+      <text x="244" y="102" class="val">100 nF</text>
+      <path d="M230,128 v6 M223,134 h14 M225.5,138 h9 M228,142 h4" class="sch"></path>
+
+      <rect x="300" y="46" width="150" height="120" rx="4" fill="var(--warn-bg)" stroke="var(--warn)" stroke-width="1.6"></rect>
+      <text x="375" y="96" text-anchor="middle" class="blktx">U2</text>
+      <text x="375" y="114" text-anchor="middle" class="blktx">SN65HVD230</text>
+      <text x="375" y="130" text-anchor="middle" class="blksub">3.3 V, standby 370 µA</text>
+
+      <line x1="230" y1="70" x2="300" y2="70" class="sch"></line>
+      <text x="306" y="66" class="pin">VCC</text>
+
+      <text x="306" y="152" class="pin">GND</text>
+      <line x1="300" y1="148" x2="272" y2="148" class="sch"></line>
+      <path d="M272,148 v6 M265,154 h14 M267.5,158 h9 M270,162 h4" class="sch"></path>
+
+      <text x="444" y="72" text-anchor="end" class="pin">CANH</text>
+      <line x1="450" y1="68" x2="560" y2="68" class="sch"></line>
+      <circle cx="560" cy="68" r="3.5" class="sch-b"></circle>
+      <text x="572" y="72" class="net">A17 MAIN CAN H</text>
+
+      <text x="444" y="100" text-anchor="end" class="pin">CANL</text>
+      <line x1="450" y1="96" x2="560" y2="96" class="sch"></line>
+      <circle cx="560" cy="96" r="3.5" class="sch-b"></circle>
+      <text x="572" y="100" class="net">A7 MAIN CAN L</text>
+
+      <text x="444" y="130" text-anchor="end" class="pin">Rs</text>
+      <line x1="450" y1="126" x2="490" y2="126" class="sch"></line>
+      <line x1="490" y1="126" x2="490" y2="146" class="sch"></line>
+      <path d="M490,146 v6 M483,152 h14 M485.5,156 h9 M488,160 h4" class="sch"></path>
+      <text x="500" y="130" class="val">high speed</text>
+
+      <line x1="300" y1="196" x2="270" y2="196" class="sch"></line>
+      <text x="306" y="200" class="pin">D / R</text>
+      <rect class="sch-b" x="232" y="189.5" width="38" height="13" rx="2"></rect>
+      <line x1="232" y1="196" x2="180" y2="196" class="sch"></line>
+      <text x="251" y="182" text-anchor="middle" class="ref">R5,R6</text>
+      <text x="251" y="220" text-anchor="middle" class="val">1 k series</text>
+      <text x="60" y="240" class="val">TXD/RXD to ESP32 — set both Hi-Z before opening Q2</text>
+      <line x1="180" y1="196" x2="140" y2="196" class="sch"></line>
+    </svg>
+  </div>
+  <figcaption><b>R4 makes “off” the default.</b> Gate pulled to source, so an undriven or unpowered GPIO leaves the transceiver dark. The 1 kΩ series resistors on TXD/RXD are the fix for the trap the power budget already identified: a 3.3 V output driven into an unpowered chip forward-biases its ESD clamp and quietly re-energises the rail you just cut.</figcaption>
+</figure>
+
+<div class="note warn">
+  <h4>The firmware sequence is part of the circuit</h4>
+  <p>Float TXD and RXD <em>before</em> opening Q2, every time. R5/R6 bound the damage to about 3 mA if you forget, rather than letting the rail float up to 2.6 V and half-run both chips — but they do not remove the need for the sequence. Cutting the rail also resets the transceiver, so any Rs-pin mode setting has to be reapplied on the way back up.</p>
+</div>
+
+<h2><span class="num">07</span> What it actually draws</h2>
+<p class="sub">Five states, five decades, one log axis.</p>
+
+<figure>
+  <div class="fig-frame">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Logarithmic chart of battery current across states. Parked with the converter off is 0.65 microamps. Parked with hold asserted and the ESP32 deep sleeping is 11.4 microamps. Idle and advertising is 0.63 milliamps. Active and connected is 7.5 milliamps. The BLE transmit peak is 56 milliamps. For reference the node today draws 22.9 milliamps and the battery's own self-discharge is equivalent to 2.5 milliamps.">
+      <line x1="150" y1="228" x2="150" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="245" y1="228" x2="245" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="340" y1="228" x2="340" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="435" y1="228" x2="435" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="530" y1="228" x2="530" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="625" y1="228" x2="625" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+      <line x1="720" y1="228" x2="720" y2="40" class="sch" stroke-width="1" opacity="0.35"></line>
+
+      <line x1="567" y1="34" x2="567" y2="228" stroke="var(--warn)" stroke-width="1.5" stroke-dasharray="4 4"></line>
+      <text x="567" y="28" text-anchor="middle" class="thr" fill="var(--warn)">battery self-discharge</text>
+
+      <text x="142" y="60" text-anchor="end" class="rowlab">S3 parked, rail off</text>
+      <rect x="150" y="48" width="77" height="18" fill="var(--s3)"></rect>
+      <text x="235" y="61" class="tot">0.65 µA</text>
+
+      <text x="142" y="96" text-anchor="end" class="rowlab">S2 hold, deep sleep</text>
+      <rect x="150" y="84" width="195" height="18" fill="var(--s3)"></rect>
+      <text x="353" y="97" class="tot">11.4 µA</text>
+
+      <text x="142" y="132" text-anchor="end" class="rowlab">S1 advertising</text>
+      <rect x="150" y="120" width="361" height="18" fill="var(--s1)"></rect>
+      <text x="519" y="133" class="tot">0.63 mA</text>
+
+      <text x="142" y="168" text-anchor="end" class="rowlab">S0 connected, CAN on</text>
+      <rect x="150" y="156" width="463" height="18" fill="var(--s1)"></rect>
+      <text x="621" y="169" class="tot">7.5 mA</text>
+
+      <text x="142" y="204" text-anchor="end" class="rowlab">S0 peak, BLE TX</text>
+      <rect x="150" y="192" width="546" height="18" fill="var(--s4)"></rect>
+      <text x="704" y="205" class="tot">56 mA</text>
+
+      <line x1="150" y1="228" x2="720" y2="228" class="sch" stroke-width="1" opacity="0.5"></line>
+
+      <text x="142" y="262" text-anchor="end" class="rowlab" fill="var(--alert)">the node today</text>
+      <rect x="150" y="250" width="509" height="18" fill="var(--alert)" opacity="0.75"></rect>
+      <text x="667" y="263" class="tot over">22.9 mA</text>
+
+      <text x="150" y="290" text-anchor="middle" class="axis">0.1 µA</text>
+      <text x="245" y="290" text-anchor="middle" class="axis">1 µA</text>
+      <text x="340" y="290" text-anchor="middle" class="axis">10 µA</text>
+      <text x="435" y="290" text-anchor="middle" class="axis">100 µA</text>
+      <text x="530" y="290" text-anchor="middle" class="axis">1 mA</text>
+      <text x="625" y="290" text-anchor="middle" class="axis">10 mA</text>
+      <text x="720" y="290" text-anchor="middle" class="axis">100 mA</text>
+    </svg>
+  </div>
+  <figcaption><b>A log axis is the only honest way to draw this.</b> The parked state is four and a half decades below the active one, and both are real operating points of the same circuit. The dashed line is the battery's own self-discharge — anything left of it is, in practice, free.</figcaption>
+</figure>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>State</th><th>Load at 3V3</th><th>Battery current</th><th>Composition</th></tr></thead>
+  <tbody>
+    <tr><td class="n">S0-peak</td><td class="n">193 mA</td><td class="n">56.2 mA</td><td>1 ms burst; C4 supplies part of it</td></tr>
+    <tr><td class="n">S0 connected</td><td class="n">24.4 mA</td><td class="n">7.46 mA</td><td>6.5 µA + 24.4 mA × 3.3 / (0.80 × 13.5)</td></tr>
+    <tr><td class="n">S1 advertising</td><td class="n">1.74 mA</td><td class="n">0.63 mA</td><td>CAN rail cut, light sleep</td></tr>
+    <tr><td class="n">S2 hold + deep sleep</td><td class="n">11 µA</td><td class="n ok">11.4 µA</td><td>6.5 µA converter + 8 µA ESP32 + 3.0 µA hold network</td></tr>
+    <tr><td class="n">S3 parked</td><td class="n">0</td><td class="n ok">0.65 µA</td><td>0.5 µA shutdown + 0.1 µA TVS + 0.05 µA zener</td></tr>
+    <tr><td class="n">S3 worst case</td><td class="n">0</td><td class="n ok">2.20 µA</td><td>every part on its published maximum</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Against a 60 Ah battery, taking 50% state of charge as the point where it stops cranking:</p>
+
+<div class="calc">S3 parked, typical        0.65 µA  →   0.47 mAh/month   → 30 Ah in ~5,300 years
+S3 parked, worst case     2.20 µA  →   1.58 mAh/month   → 30 Ah in ~1,600 years
+S2 held awake, deep sleep 11.4 µA  →   8.20 mAh/month   →   30 Ah in ~300 years
+
+the node as it stands today  22.9 mA  →  16,488 mAh/month  →  <span class="r">30 Ah in 55 days</span>
+
+lead-acid self-discharge at 3%/month     ≈ 2.47 mA equivalent
+                                         → S3 is <span class="g">3,800× below it</span></div>
+
+<div class="note key">
+  <h4>The number worth noticing is 55 days</h4>
+  <p>The node as currently built, left plugged in with no sleep, takes a 60 Ah battery below cranking in <strong>under two months</strong>. That is the same failure mode as the StarLink module this project exists because of — a box that keeps scanning for something that is not there. It would be an unusually pointed way to fail.</p>
+</div>
+
+<h2><span class="num">08</span> The parts you already have</h2>
+<p class="sub">Both are usable. Neither is the right part for this job, and the reasons are different.</p>
+
+<h3>LT3080 — a good regulator, wrong problem</h3>
+
+<p>Better than its reputation for this: its quiescent current <em>is</em> its minimum load current, specified at <strong>300 µA typical, 500 µA maximum</strong>, because all the bias current is delivered to the output. That is 500 µA at the battery when parked — 360 mAh a month, 0.6% of a 60 Ah battery. Genuinely survivable. It is not the sleep current that rules it out; it is the other two columns.</p>
+
+<div class="calc">                V_IN     P_dissipated   efficiency   ΔT in SOT-223 (55 °C/W)
+active, 24.4 mA  13.5 V     248.9 mW       24.4%          13.7 °C     <span class="g">fine</span>
+active, 24.4 mA  14.4 V     270.8 mW       22.9%          14.9 °C     <span class="g">fine</span>
+BLE TX, 193 mA   14.4 V    2142.3 mW       22.9%         117.8 °C     <span class="r">no</span>
+full 600 mA      14.4 V    6660.0 mW       22.9%         366.3 °C     <span class="r">no</span></div>
+
+<p>And the input rating: 40 V, but with current limit that folds back to zero above 26 V of input-to-output differential. A 35 V load dump is 31.7 V differential, so the part does not break — it simply stops sourcing current and the node resets. Combined with 24.4 mA at the battery where the buck draws 7.5 mA, it is a 3.3× tax on every minute the car is running.</p>
+
+<div class="note good">
+  <h4>Where the LT3080 is genuinely the right part today</h4>
+  <p>The power budget's §08 asks for five current measurements, in order, each isolating a term. An LT3080 is close to an ideal instrument for that: one resistor sets the output, it is stable on 2.2 µF of ceramic with no ESR games, and it regulates cleanly down to 0 V — so you can walk the rail down from 3.3 V and find where the node actually browns out, rather than trusting the 3.0 V in the datasheet. Set it from a 5 V bench supply and dissipation is <code>(5 − 3.3) × 0.25 = 425 mW</code>, which the SOT-223 shrugs off. <strong>Use it on the bench, not in the car.</strong></p>
+</div>
+
+<h3>MC34063 — the temperature range decides it</h3>
+
+<p>It is a switcher, so the thermal objection disappears, and the efficiency is better than its age suggests:</p>
+
+<div class="calc">buck at 13.5 V → 3.3 V, V_sat 0.8 V Darlington, Schottky 0.35 V, I_CC 4 mA max
+
+  I_out = 24.4 mA   D = 0.280   loss = 65.8 mW   eff = <b>55.0%</b>   I_batt = 10.8 mA
+  I_out =  250 mA   D = 0.280   loss = 191.7 mW  eff = <b>81.1%</b>   I_batt = 75.3 mA</div>
+
+<p>At the light load the 4 mA of I<sub>CC</sub> is most of the loss — but 10.8 mA against the LMR36506's 7.5 mA is not a disqualification. Three other things are:</p>
+
+<ul>
+  <li><strong>Operating range 0 °C to +70 °C.</strong> The MC34063 grade is commercial. A car sees below freezing in winter and well above 70 °C in a sun-soaked dash. The MC33063A is the −40 to +85 °C part and is the one to reach for if you go this way at all.</li>
+  <li><strong>40 V absolute maximum</strong>, with a suppressed load dump at 35 V. That is a 14% margin on an absolute maximum rating, which is not a margin.</li>
+  <li><strong>100 kHz maximum</strong>, so a 220–470 µH inductor, and a fundamental whose harmonics land across the AM broadcast band — on a harness that also feeds a radio.</li>
+</ul>
+
+<div class="note good">
+  <h4>But the architecture rescues both of them, if you want it to</h4>
+  <p>Nothing above touches the parked state, because in the parked state the regulator is off. Move the ignition gating one stage upstream — drive Q1's gate from A8 instead of hard-wiring it on — and the sleep current becomes FET and TVS leakage, about <strong>1 µA, whatever regulator sits behind it</strong>. That is the general form of the idea in §05, and it is what makes a parts-drawer build viable: an MC33063A behind a gated Q1 meets the sleep requirement exactly as well as the LMR36506 does.</p>
+  <p>What you give up is the HOLD line — the firmware can no longer outlive the key, because the ESP32 cannot hold a gate it is not powered to drive without a second transistor in the always-on domain. For a bench build that is no loss at all.</p>
+</div>
+
+<h2><span class="num">09</span> Bill of materials</h2>
+<p class="sub">Fifteen lines. Everything below traces to a datasheet figure quoted on this page.</p>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>Ref</th><th>Part</th><th>Value / rating</th><th>Why this one</th></tr></thead>
+  <tbody>
+    <tr><td class="n">U1</td><td class="n">TI LMR36506R3RPER</td><td class="n">3–65 V, 0.6 A, 3.3 V fixed</td><td>6.5 µA no-load, 0.5 µA shutdown, 70 V absolute max. <strong>Not</strong> the <code>RF3</code> variant</td></tr>
+    <tr><td class="n">U2</td><td class="n">TI SN65HVD230DR</td><td class="n">3.3 V CAN transceiver</td><td>Already the plan; 370 µA standby, no level shifting</td></tr>
+    <tr><td class="n">Q1</td><td class="n">Diodes DMP6023LE-13</td><td class="n">P-ch, −60 V, 35 mΩ, SOT-223</td><td>AEC-Q101; ±20 V V<sub>GS</sub> with DZ1; 2.6 mV drop at 74 mA</td></tr>
+    <tr><td class="n">Q2</td><td class="n">Diodes DMG2301L-7</td><td class="n">P-ch, −20 V, 120 mΩ, SOT-23</td><td>Gate drives directly from a 3.3 V GPIO; 2 mV drop at 17 mA</td></tr>
+    <tr><td class="n">D1</td><td class="n">Littelfuse SMBJ36A</td><td class="n">600 W, 36 V standoff</td><td>V<sub>BR</sub> 40 V min stays out of load dump; V<sub>C</sub> 58.1 V &lt; 70 V</td></tr>
+    <tr><td class="n">D2</td><td class="n">BAT54 (SOD-123)</td><td class="n">Schottky, 30 V</td><td>Low V<sub>f</sub> keeps EN at 3.0 V when HOLD is asserted</td></tr>
+    <tr><td class="n">DZ1</td><td class="n">Nexperia BZX84-C15</td><td class="n">15 V zener, SOT-23</td><td>Clamps V<sub>GS</sub>; below V<sub>Z</sub> at a parked 12.6 V, so leakage only</td></tr>
+    <tr><td class="n">L1</td><td class="n">Coilcraft XAL4030-682ME</td><td class="n">6.8 µH, 74.1 mΩ max, 3.6 A</td><td>I<sub>sat</sub> 3.2× the 1.11 A high-side limit; shielded, 4×4 mm</td></tr>
+    <tr><td class="n">L2</td><td class="n">10 µH, ≥ 0.5 A, low DCR</td><td class="n">input filter</td><td>25 kHz corner with C1/C2 → 78 dB at 2.2 MHz</td></tr>
+    <tr><td class="n">F1</td><td class="n">Littelfuse 0466.500NR</td><td class="n">500 mA, 63 V, 1206</td><td>50 A breaking; inrush I²t ≈ 1.9 mA²s, far below its melting point</td></tr>
+    <tr><td class="n">C1, C2</td><td class="n">Murata GRM32ER72A225KA35L</td><td class="n">2.2 µF, 100 V, X7R, 1210</td><td>100 V so 13.5 V bias barely derates it; TI's own reference BOM part</td></tr>
+    <tr><td class="n">C4</td><td class="n">4.7 µF, 100 V, X7R, 1210</td><td class="n">converter input</td><td>Datasheet minimum is 4.7 µF ceramic at the VIN pin</td></tr>
+    <tr><td class="n">C7–C9</td><td class="n">TDK C3216X5R1A226M160AC</td><td class="n">22 µF, 10 V, X5R, 1206</td><td>3× for the BLE step; 42.2 µF effective after bias derating</td></tr>
+    <tr><td class="n">R2, R3</td><td class="n">5.62 MΩ, 1.21 MΩ, 1%</td><td class="n">0603 thin film</td><td>Enable threshold 6.44–7.80 V worst case; 2.11 µA when ignition is on</td></tr>
+    <tr><td class="n">R1, R4</td><td class="n">1 MΩ, 1%</td><td class="n">0603</td><td>Gate returns; both sized so quiescent current is leakage, not I=V/R</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>C3 (100 nF/100 V), C5 (100 pF), C6 (100 nF/16 V, CBOOT), C10 (1 µF/16 V, VCC) and R5/R6 (1 kΩ) are standard values with no selection argument behind them.</p>
+
+<h2><span class="num">10</span> Where this design is weak</h2>
+<p class="sub">Four things, in the order they are likely to bite.</p>
+
+<h3>1 · ISO 7637-2 pulse 1 is not covered</h3>
+
+<p>Pulse 1 is a <strong>−100 V</strong>, 2 ms transient from switching an inductive load elsewhere on the line. D1 is unidirectional and sits <em>downstream</em> of Q1, which is what keeps a reversed harness from blowing the fuse — but it also means nothing clamps the negative excursion at the connector. Q1 blocks, and sees the full −100 V across a −60 V part.</p>
+
+<p><strong>The drop-in:</strong> a 100 V Schottky from ground to the input, anode to ground, immediately after F1 — a PMEG10010ELR or similar. It is reverse-biased in normal operation and clamps negative excursions to about −0.5 V, protecting Q1's V<sub>DS</sub> entirely. The cost is its reverse leakage, roughly 1 µA at 25 °C and considerably more when hot, which would double or triple the S3 floor. That is the actual trade: pulse 1 immunity costs you the headline number. Given this device lives on an in-cabin telematics circuit rather than beside a starter motor, shipping without it and measuring is defensible — but it is a decision, not an oversight.</p>
+
+<h3>2 · The efficiency figures are read off curves, not computed</h3>
+
+<p>Every current in the S3 and S2 rows is a datasheet-specified quantity. The S0 and S1 rows are not: they depend on converter efficiency at 24 mA and 1.7 mA in PFM at 2.2 MHz, and I have used 80% and 68% as estimates from the datasheet's efficiency family. TI publishes 93% peak at 400 kHz for this part; 2.2 MHz will be meaningfully worse and the light-load end is where the curves are steepest.</p>
+
+<p>Nothing on this page's argument depends on them — the sleep numbers are the claim, and those are specified. But do not quote 7.5 mA as a measured figure. <strong>Measure S0 and S1 before believing them.</strong></p>
+
+<h3>3 · 2.2 MHz is an EMI choice with an efficiency cost</h3>
+
+<p>RT is tied to ground for 2.2 MHz specifically to put the fundamental above the AM broadcast band, which ends at 1710 kHz. TI markets the part in exactly those terms — “sub-AM band at 400 kHz and above AM band at 2.2 MHz.” On a harness that feeds a head unit, that is worth paying for.</p>
+
+<p>If bench measurement shows the light-load efficiency at 2.2 MHz is bad enough to matter, <code>RT = 39.2 kΩ</code> moves it to 400 kHz and recovers it, at the cost of a 33 µH inductor and harmonics from 800 kHz upward sitting inside the AM band. Try 2.2 MHz first; it is the free option, since RT to ground is no component at all.</p>
+
+<h3>4 · The package needs a stencil</h3>
+
+<p>The LMR36506 is a 2 × 2 mm HotRod QFN with nine pins. It cannot be hand-soldered with an iron. If that is a blocker for the first build, the <strong>LM5166YDRC</strong> is the fallback: 3–65 V, 500 mA, 9.7 µA no-load, 4 µA shutdown, 3.3 V fixed, in a 10-pin VSON with 0.5 mm pitch — still a stencil-and-hotplate part, but a far more forgiving one, and TI's own Design 2 in that datasheet is a 3.3 V/500 mA converter from 4.5–65 V you can lift almost unchanged. It costs 3.2 µA of sleep current and a slightly worse dropout. Everything else on this page transfers.</p>
+
+<h3>And one thing to check before the first power-up</h3>
+
+<p>Most SN65HVD230 breakout boards carry a 120 Ω termination resistor. A vehicle bus is already terminated at both ends; a third terminator takes the effective load from 60 Ω to about 40 Ω and can break a bus that was working fine before you arrived. Find it and remove it. The power budget already flags this — it is repeated here because this is the note you will have open when you plug the thing in.</p>
+
+<hr>
+
+<h2><span class="num">11</span> What to measure</h2>
+<p class="sub">Six readings. The first two are the ones that decide whether the page is right.</p>
+
+<ol>
+  <li><strong>S3, ignition off, EN low.</strong> A µA meter in the battery lead. Expect 0.65 µA, accept up to 2.2 µA. If it reads tens of microamps, suspect D1's leakage first and DZ1's second — both are temperature-sensitive and neither is specified at 12.6 V.</li>
+  <li><strong>S2, HOLD asserted, ESP32 in deep sleep.</strong> Expect 11.4 µA. The difference from reading 1 should be about 10.7 µA and it decomposes cleanly: 6.0 µA of converter, 3.0 µA of hold network, 1.7 µA of reflected ESP32.</li>
+  <li><strong>Enable threshold.</strong> Sweep A8 up from 0 V on a bench supply and record where the rail comes up. Expect 6.44–7.80 V, and confirm it drops out near 5.15 V rather than chattering.</li>
+  <li><strong>S0 and S1.</strong> The two rows whose efficiency is estimated rather than specified.</li>
+  <li><strong>BLE transmit droop.</strong> Scope on 3V3, AC-coupled, triggered on a transmit burst. The design says 43 mV; anything past 200 mV means the DC-bias derating assumption is wrong.</li>
+  <li><strong>Q2 open with TXD driven high, deliberately.</strong> Measure CAN_3V3. It should be at ground, not floating at 2.6 V. This is the one failure the series resistors are there to bound, and it is worth provoking once on the bench rather than discovering in a car.</li>
+</ol>
+
+<footer>
+  Every current in the S2 and S3 rows is a published datasheet limit or typical, computed rather than estimated; converter efficiency in the S0 and S1 rows is read off datasheet curves and is marked as such throughout.
+  Sources — <a href="https://www.ti.com/lit/ds/symlink/lmr36506.pdf">LMR36506 SNVSBB6C</a> (rev. January 2026), Tables 6.1, 6.3, 6.5, 6.8, 8-1 ·
+  <a href="https://www.ti.com/lit/ds/symlink/lm5166.pdf">LM5166 SNVSA67B</a> ·
+  <a href="https://www.ti.com/lit/ds/symlink/lmr36006-q1.pdf">LMR36006-Q1 SNVSAY7D</a> ·
+  ESP32-S3 series datasheet v2.2, Tables 5-1, 5-2, 5-8, 5-9, 5-10 ·
+  <a href="https://www.littelfuse.com/products/overvoltage-protection/tvs-diodes/surface-mount/smbj/smbj36a">Littelfuse SMBJ series</a> ·
+  LT3080 rev. E · <a href="https://www.onsemi.com/download/data-sheet/pdf/mc34063a-d.pdf">onsemi MC34063A</a>.
+  The ESP32-S3 and TJA1050 PDFs are in <code>docs/</code>. Companion notes: <a href="power-budget.html">The 30 mA Budget</a>.
+</footer>
+
+</div>

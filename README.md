@@ -173,6 +173,7 @@ Three things on the A side shape the build:
     images/     the StarLink connector and the microphone 5V jumper
     website/    the project's public page -- served from hippoherd.com
     src/
+      app/          the Flutter app — iOS, Android, macOS
       sketches/     Arduino sketches
         leader/       the tester -- Nano ESP32, goes in the car
         follower1/    bench mock ECU #0, "engine"        (test rig only)
@@ -236,9 +237,97 @@ Also install **mcp_can** by Cory J. Fowler from Library Manager.
 Then flash `leader` to the Nano ESP32 and `follower1` / `follower2` to the two
 Nanos. Open the leader's serial monitor at 115200 and type `help`.
 
+## The app
+
+    make debug      # run on an attached device, tethered to this Mac
+    make install    # put a standalone release build on the phone
+    make apk        # standalone Android build, for sideloading
+    make icon       # redraw the app icon into the platform catalogues
+
+`make debug` is the bring-up loop -- hot reload, and the Dart VM attached over
+the cable. The price is that the phone only runs the app for as long as the Mac
+is hosting it, which is no way to take anything to a driveway.
+
+`make install` is the build that goes in the car. It compiles the app AOT in
+release mode, installs it, and stops: no VM service, no host, nothing left
+plugged in. The app then sits on the home screen and launches like any other.
+Nothing is lost by dropping the debug session, because the board's output was
+never in the `flutter run` log to begin with -- it is in the app's own console
+page, which is the whole point of that screen.
+
+One trap is worth knowing about. `flutter install` does not build. Left to
+itself it ships whatever is already sitting in `build/ios/iphoneos`, and after
+a `make debug` that is the JIT bundle -- installed quietly, under a
+release-sounding command. That is why the `install` target depends on
+`release`.
+
+Signing rides on the Apple Developer team already set in the Xcode project
+(`2C564TQ2FY`, automatic), so the installed app is good until the team
+provisioning profile expires -- 5 August 2027 for the current one, rather than
+the seven days a free Apple ID would allow. `flutter build ipa` is a different
+errand and will still fail here: it wants an App Store Connect account signed
+into Xcode. That is a submission problem, not a driveway one.
+
+The leader advertises as **scanhippo** over BLE, carrying a Nordic UART
+Service. That service is not a new protocol: it is the same line-based console
+the USB serial monitor drives, teed to both pipes by the firmware. A command
+sent from the phone and one typed into the serial monitor take an identical
+path, so the app can never exercise firmware the bench has not already covered
+— and during bring-up any generic BLE terminal can stand in for the app.
+
+BLE needs a real device; simulators have no radio.
+
+> **Licence note.** `flutter_blue_plus` is no longer BSD. Since v2 it ships
+> under the FlutterBluePlus License: free for personal, educational and
+> nonprofit use, **paid for any for-profit use**. The code declares
+> `License.nonprofit`, which is honest today. Shipping this commercially means
+> buying a licence or switching to `universal_ble` (BSD-3) or
+> `bluetooth_low_energy` (MIT). Decide before submission, not after.
+
+### The icon
+
+The app wears the herd's mark for Scan Hippo -- the same green hippo the
+website puts in its nav and its header, with two bit times of a CAN frame
+drawn across the snout where Roll Hippo has three dice pips. The drawing of
+record is `src/app/assets/scanhippo.svg`, copied from
+`hippoherd/website/marks/scanhippo.svg`; nothing loads it at runtime.
+
+    make icon       # 15 iOS sizes, 7 macOS, 5 Android buckets x 3 layers
+
+`src/app/tool/app_icon.dart` is that SVG transcribed into a canvas, shape for
+shape and number for number, and run as a widget test so it can use the
+engine's rasteriser. There is no SVG renderer in this toolchain and adding one
+to draw four circles, two rounded rectangles and a square wave would have more
+moving parts than the thing it draws -- so **change the SVG and change
+`paintMark` with it**, then run `make icon` and commit what comes out. The
+green appears in three places that have to agree: the painter, Android's
+`values/ic_launcher_background.xml`, and the page's `<meta name="theme-color">`.
+
+Each platform gets what it actually asks for rather than one file resized.
+iOS gets the full square, opaque and with no alpha channel at all -- App Store
+validation rejects an icon that merely *has* a channel it could have been
+transparent through, and iOS cuts its own corners anyway. macOS gets the
+rounded mark on Apple's 824-of-1024 grid, so it sits the same size as its
+neighbours in the dock instead of a fifth larger. Android gets the pre-adaptive
+square, plus an adaptive foreground and a monochrome layer for Material You --
+two files and not one, because the launcher tints the monochrome layer flat,
+and eyes that stayed green would arrive as a blank head. The animal occupies
+72 of the adaptive layer's 108 dp, which puts its furthest corner 29.2 dp from
+the centre, inside the 33 dp the safe circle promises.
+
+## Power
+
+The node draws about **64 mA** as it stands, against a 20–30 mA target. The
+firmware already runs at 80 MHz, advertises at 100 ms and transmits at −12 dBm;
+`docs/power-budget.html` has the full tally, the three-step ladder down, and the
+measurement plan. Short version: light sleep is the step that matters, and the
+TJA1050's 13 mA — with no sleep mode and no published typical — is what stops
+the last stretch being a firmware problem.
+
 ## Verification
 
-    make -C src/test/host check
+    make check                  # firmware suites + app analyze + app tests
+    make -C src/test/host check # firmware only
 
 Two suites, 126 checks, neither needs hardware. The shim in
 `src/test/host/shim/` must agree with the real driver on type *identity*, not

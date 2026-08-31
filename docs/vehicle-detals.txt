@@ -1,0 +1,11 @@
+Vehicle			Standard	Baud
+Toyota Prius	CAN 2.0A	500kbps
+Subaru Outback	CAN 2.0B	500kbps
+Honda Pilot		CAN 2.0B	500kbps
+
+Powertrain/Fast Bus and a Body slow bus
+ * Fast 500kbps
+ * Slow 
+    * Toyota Prius-c 10kbps
+    * Honda Pilot 33.33 kbps
+    * Subaru Outback 125 kbps

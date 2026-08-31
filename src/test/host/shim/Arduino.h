@@ -42,24 +42,36 @@ inline void delay(uint32_t ms) { g_millis += ms; g_micros += ms * 1000UL; }
 #include <string>
 extern std::string g_log;      // everything printed, so a test can assert on it
 
+// Mirrors the real Arduino Print: write() is the virtual the subclasses hook,
+// and every print() overload routes through it -- which is what lets the
+// sketch's ConsoleTee capture output the same way here as on the board.
 class Print {
 public:
   virtual ~Print() {}
-  void print(const char *s) { g_log += s; fputs(s, stdout); }
+  virtual size_t write(uint8_t c) = 0;
+  virtual size_t write(const uint8_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) write(b[i]);
+    return n;
+  }
+  size_t write(const char *s) { return s ? write((const uint8_t *)s, strlen(s)) : 0; }
+  virtual void flush() {}
+
+  void print(const char *s) { write(s); }
   void print(unsigned long v, int base = DEC) {
     char b[24];
     snprintf(b, sizeof b, base == 16 ? "%lX" : "%lu", v);
-    print(b);
+    write(b);
   }
-  void print(int v) { char b[24]; snprintf(b, sizeof b, "%d", v); print(b); }
-  void println() { print("\n"); }
-  void println(const char *s) { print(s); print("\n"); }
+  void print(int v) { char b[24]; snprintf(b, sizeof b, "%d", v); write(b); }
+  void println() { write("\n"); }
+  void println(const char *s) { write(s); write("\n"); }
   void println(unsigned long v, int base = DEC) { print(v, base); println(); }
 };
 
 class SerialClass : public Print {
   std::string in;
 public:
+  using Print::write;
   void begin(unsigned long) {}
   void feed(const char *s) { in += s; }      // "type" a console command
   int  available() { return (int)in.size(); }
@@ -69,7 +81,9 @@ public:
     in.erase(in.begin());
     return (int)c;
   }
+  size_t write(uint8_t c) override { g_log += (char)c; fputc((int)c, stdout); return 1; }
 };
+
 extern SerialClass Serial;
 
 #endif

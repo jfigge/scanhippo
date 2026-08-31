@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The field the mark sits on, as a colour rather than as a picture.
+
+     An adaptive icon's background is a full-bleed 108dp layer, and this one is a
+     single flat green — so five rasters of it, one per density bucket, would be
+     five files saying #61B422. The colour is the same number `paintMark` fills
+     its square with in tool/app_icon.dart, and the same one the website carries
+     as its theme colour; change it there and change it here.
+-->
+<resources>
+    <color name="ic_launcher_background">#61B422</color>
+</resources>
