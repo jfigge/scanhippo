@@ -35,6 +35,10 @@ int digitalRead(uint8_t pin) {
 
 #include <CanObd.h>
 #include <Obd2Pids.h>
+// Pulled in here rather than left to the sketch, so the assertions below can
+// name BusMode::Write without reaching inside `namespace leader` for the type.
+#include <BusMode.h>
+#include <Sniffer.h>
 
 namespace leader    { 
 #include "../../sketches/leader/leader.ino"
@@ -85,7 +89,32 @@ int main() {
   g_activeCan = &leader::CAN;    leader::setup();
   run(400);
 
+  /*
+     The node boots passive, and that is the first thing worth proving --
+     everything below it runs in write mode, which is only reachable by asking.
+  */
+  printf("\nlisten-only is the boot default\n");
+  ok(leader::busMode.listenOnly(), "the leader comes up in listen-only");
+  ok(leader::CAN.mode == MCP_LISTENONLY,
+     "and the controller was actually put there, not merely gated in software");
+  okLog("bus mode listen-only", "the banner says so");
+  ok(!logHas("[ECU 0 / 0x7E8]"), "and it did not open by scanning the bus");
+
+  const size_t quiet = g_defaultBus.frames.size();
+  command("scan");
+  ok(g_defaultBus.frames.size() == quiet, "a scan while passive put nothing on the wire");
+  okLog("refused", "and said so rather than timing out like a wiring fault");
+  ok(leader::busMode.refused() > 0, "the refusal was counted");
+
+  command("mon");
+  ok(!leader::monitorOn, "the monitor refuses to start while passive");
+
+  command("mode write");
+  ok(leader::busMode.mode() == BusMode::Write, "write mode was taken");
+  ok(leader::CAN.mode == MCP_NORMAL, "and the controller followed it into normal mode");
+
   printf("\nopening scan\n");
+  command("scan");
   okLog("[ECU 0 / 0x7E8]", "ECU 0 answered the 0x7DF broadcast");
   okLog("[ECU 1 / 0x7E9]", "ECU 1 answered the same broadcast");
   okLog("PIDs 01-20 supported: 01 04 05 0C 0D 0F 10 11 1F 20", "ECM advertises its full PID set");
@@ -164,10 +193,63 @@ int main() {
   ok(!follower1::CAN.accepts(0x7E9), "ECM never sees the TCM's responses");
   ok(follower1::CAN.filtering, "filtering is actually enabled (MCP_STDEXT, not MCP_ANY)");
 
+  /*
+     Sniffing: the whole bus, not just the part addressed to us.
+
+     Everything above this point runs behind the OBD acceptance filters, which
+     is what makes the node survivable on a car.  The sniffer deliberately
+     takes them down, and the assertions here are about that trade -- traffic
+     this node was never addressed by arrives, and the bus mode survives the
+     filter rewrite that would otherwise have quietly undone it.
+  */
+  printf("\nsniffing opens the filters, and closes them again\n");
+  command("sniff on");
+  okLog("!R", "the reset marker goes out before any row");
+  ok(leader::sniffer.enabled(), "the sniffer is running");
+  ok(leader::CAN.accepts(0x123), "the acceptance filters are open");
+  ok(leader::CAN.mode == MCP_NORMAL,
+     "and the bus mode survived init_Mask walking the chip through config mode");
+
+  // A node the leader has never spoken to, on an id the OBD filters discard
+  // outright -- a body-bus frame, which is the whole reason this feature exists.
+  MCP_CAN interloper(&g_defaultBus);
+  uint8_t body[8] = { 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+  g_log.clear();
+  interloper.sendMsgBuf(0x1A0, 0, 8, body);
+  run(60);
+  okLog("!1A0 8 00 00 10 00 00 00 00 00", "an unaddressed frame reached the grid");
+
+  g_log.clear();
+  for (int i = 0; i < 20; i++) { interloper.sendMsgBuf(0x1A0, 0, 8, body); run(20); }
+  ok(!logHas("!1A0"), "and 20 repeats of the same payload cost not one further line");
+
+  body[2] = 0x20;
+  g_log.clear();
+  interloper.sendMsgBuf(0x1A0, 0, 8, body);
+  run(60);
+  okLog("!1A0 8 00 00 20 00 00 00 00 00", "a byte that moved is reported");
+
+  command("sniff off");
+  ok(!leader::CAN.accepts(0x123), "the filters closed behind it");
+  ok(leader::CAN.accepts(0x7E8), "with the OBD response range restored");
+
   command("clear");
   run(400);
   command("dtc");
   okLog("0 stored fault(s)", "faults cleared on both nodes");
+
+  /*
+     Back to passive, and the assertion that matters most: a mode this session
+     asked for is gone the moment the node restarts.  A reboot is a fresh
+     BusMode, which test_busmode asserts directly -- it cannot be staged here,
+     because calling setup() twice in one process does not re-run a global's
+     constructor and would prove only that the harness is a harness.
+  */
+  command("mode listen");
+  ok(leader::busMode.listenOnly(), "the console can put it back");
+  ok(leader::CAN.mode == MCP_LISTENONLY, "and the controller goes with it");
+
 
   printf("\n%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

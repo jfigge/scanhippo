@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../ble/leader_link.dart';
+import '../sniffer/tag_library.dart';
 import '../theme.dart';
 import 'console_page.dart';
+import 'settings_page.dart';
 
 /// Finds the board and hands off to the console.
 ///
@@ -22,6 +24,13 @@ class ConnectPage extends StatefulWidget {
 
 class _ConnectPageState extends State<ConnectPage> {
   final LeaderLink _link = LeaderLink();
+
+  /// Opened once, here, and handed down — never per screen.
+  ///
+  /// It is a file on disk with debounced writes, so two instances would be two
+  /// writers racing for the same path. Null on the phone builds: the tag
+  /// library exists for the sniffer grid, and the grid is Mac-only.
+  TagLibrary? _tags;
 
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
@@ -41,6 +50,17 @@ class _ConnectPageState extends State<ConnectPage> {
   }
 
   Future<void> _init() async {
+    if (isDesktopBuild) {
+      // Failing to open it must not stop the app finding the board: a console
+      // that works without a tag library is far better than neither.
+      try {
+        final tags = await TagLibrary.open();
+        if (mounted) setState(() => _tags = tags);
+      } on Exception catch (e) {
+        debugPrint('scanhippo: could not open the tag library: $e');
+      }
+    }
+
     // isSupported does not return false when there is no platform
     // implementation at all — it throws UnsupportedError. A desktop build
     // without the plugin, or a test harness, lands here, and an uncaught Error
@@ -108,7 +128,9 @@ class _ConnectPageState extends State<ConnectPage> {
 
     if (_link.isReady) {
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => ConsolePage(link: _link)),
+        MaterialPageRoute<void>(
+          builder: (_) => ConsolePage(link: _link, tags: _tags),
+        ),
       );
       // Back from the console: the user disconnected, so look again.
       if (mounted && _adapter == BluetoothAdapterState.on) _startScan();
@@ -124,6 +146,7 @@ class _ConnectPageState extends State<ConnectPage> {
     _scanningSub?.cancel();
     _link.removeListener(_onLink);
     _link.dispose();
+    _tags?.dispose();
     FlutterBluePlus.stopScan();
     super.dispose();
   }

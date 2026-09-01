@@ -106,6 +106,22 @@ public:
   uint8_t fcBlockSize = 0;
   uint8_t fcStMin     = 0;
 
+  /*
+     Passive mode: reassemble nothing that would require us to speak.
+
+     A receiver is not a silent role.  Every multi-frame transfer is paced by
+     Flow Control frames *this* end sends, so a channel left running while the
+     node is in listen-only would try to transmit -- and the whole promise of
+     listen-only is that it does not.  The controller refuses it anyway, which
+     means the sender sits waiting out N_Bs for a clear-to-send that can never
+     arrive, and we sit holding a transfer that can never complete.
+
+     Single frames still work, because they need no answer.  That is the useful
+     half: a passive node can read anything that fits in seven bytes, including
+     another tool's traffic, and simply cannot follow a segmented reply.
+  */
+  bool silent = false;
+
   // Returns true when the frame belonged to this channel.
   bool feed(MCP_CAN &can, uint32_t id, const uint8_t *d, uint8_t dlc) {
     if (id != _rxId || dlc < 1) return false;
@@ -124,6 +140,12 @@ public:
       }
 
       case ISOTP_PCI_FF: {
+        // Both exits from this branch send a frame -- clear-to-send, or the
+        // overflow refusal.  Neither is available to a passive node, so the
+        // transfer is abandoned before either can be reached.  Claimed rather
+        // than ignored: the frame is ours by ID, and letting the next channel
+        // look at it would only waste the comparison.
+        if (silent) { reset(); return true; }
         if (dlc < 8) { _status = Aborted; return true; }
         uint16_t total = ((uint16_t)(d[0] & 0x0F) << 8) | d[1];
         // <= 7 would have been a single frame; 0 is the 32-bit-length escape.

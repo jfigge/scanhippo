@@ -36,6 +36,15 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_blue_plus: ^2.3.12
 
+  # Where the CAN tag library is written. BSD-3, first-party Flutter team —
+  # unlike flutter_blue_plus above, this one carries no commercial condition.
+  # It is used for exactly one call, `getApplicationSupportDirectory()`: on a
+  # sandboxed macOS build the container path cannot be composed by hand, and
+  # guessing it is how a tag library ends up somewhere the next release cannot
+  # find. `TagStorage` in lib/sniffer/tag_library.dart keeps that call behind an
+  # interface, so the tests never load a plugin.
+  path_provider: ^2.1.6
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

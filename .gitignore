@@ -58,6 +58,8 @@ keys
 
 # Host test binaries
 src/test/host/test_isotp
+src/test/host/test_reset
+src/test/host/test_busmode
 src/test/host/integration_test
 src/test/host/sketch_check
 

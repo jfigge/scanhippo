@@ -28,6 +28,26 @@ inline void advance_us(uint32_t us) { g_micros += us; g_millis += us / 1000UL; }
 #define HEX 16
 #define F(x) (x)
 
+/*
+   The Nano ESP32's Dn constants.
+
+   The leader names pins as D2/D10/D13 rather than as bare integers, because the
+   board has two mappings and a bare integer silently means a different pin
+   under each: Arduino's own core builds this variant with BOARD_HAS_PIN_REMAP,
+   where D7 is GPIO 7, while Espressif's core makes D7 GPIO 10.
+
+   These mirror the remapped block of
+   variants/arduino_nano_nora/pins_arduino.h -- Dn == n -- because that is the
+   core the board is actually built with, and because integration_test.cpp's
+   digitalRead() answers for the MCP2515 INT line on pin 2, which is D2 only
+   under this mapping.  A shim that guessed the other one would compile and test
+   a sketch wired to different pins than the board runs.
+*/
+static constexpr uint8_t D0  = 0,  D1  = 1,  D2  = 2,  D3  = 3;
+static constexpr uint8_t D4  = 4,  D5  = 5,  D6  = 6,  D7  = 7;
+static constexpr uint8_t D8  = 8,  D9  = 9,  D10 = 10, D11 = 11;
+static constexpr uint8_t D12 = 12, D13 = 13;
+
 inline void pinMode(uint8_t, uint8_t) {}
 inline void digitalWrite(uint8_t, uint8_t) {}
 // The sketches poll the MCP2515 INT pin.  In the integration test the

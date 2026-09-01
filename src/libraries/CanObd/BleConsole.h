@@ -9,7 +9,7 @@
    The pipe is the Nordic UART Service -- the de-facto standard for "a serial
    port over BLE".  Two characteristics, one each way:
 
-     RX  6E400002  phone -> leader,  write / write-without-response
+     RX  6E400002  phone -> leader,  write
      TX  6E400003  leader -> phone,  notify
 
    Choosing NUS over a bespoke service costs a little efficiency (text rather
@@ -17,6 +17,38 @@
    on any phone can drive the board, so a failure can be localised to the app or
    the firmware without guessing.  A packed service is the right move later,
    once the wire format stops changing.
+
+   THIS MODULE NO LONGER OWNS THE STACK.  BleAccess.h does: it initialises
+   BLEDevice, creates the one server, configures pairing, and owns advertising.
+   That is not tidiness.  BLEDevice::createServer() is not idempotent,
+   BLEServer::setCallbacks() has a single slot, and advertising now has to
+   follow a bond count -- so exactly one module can hold each of those, and it
+   has to be the one enforcing the policy.  begin() therefore takes the server
+   it is to attach to, and the old unconditional re-advertise on disconnect is
+   gone: it was a straight lockdown bypass.
+
+   Both characteristics are ENC_MITM, because everything through this pipe is
+   CAN data and `raw`/`clear` are on the other end of it.  Two notes on that:
+
+     - The permission on TX is inert.  TX is notify-only, and read permissions
+       are never consulted for a notification the server pushes.  The CCCD's
+       *write* permission is the entire gate on the board-to-phone direction,
+       which is why the descriptor below is given permissions explicitly rather
+       than left at its wide-open default.
+     - RX dropped PROPERTY_WRITE_NR.  Under ENC_MITM an unauthenticated
+       write-without-response is discarded with no ATT error, because there is
+       no response channel to report one on -- so every command would vanish in
+       silence while the app showed a healthy connection.  With write-only the
+       failure arrives as an error the app can act on.
+
+   ONE SESSION, SEVERAL CONNECTIONS.  All bonded phones may be connected at
+   once, but the console is claimed by one of them.  The alternative needs a
+   receive ring, a line buffer and an MTU per connection, plus a session tag
+   threaded through every outf() in the sketch -- and it would still broadcast
+   one phone's answers to the other.  So a second phone can connect, reconnect
+   instantly and read the access state; its console writes are ignored and
+   counted.  Output notifications still reach any peer that subscribed, which
+   is untidy but not a leak: both are bonded and authenticated.
 
    Off ESP32 this compiles to a stub that is never connected and discards what
    it is given, so leader.ino needs no conditionals and the host test suite
@@ -31,6 +63,9 @@
 #define BLE_NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define BLE_NUS_RX_CHAR "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 #define BLE_NUS_TX_CHAR "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+
+// No connection owns the console.  0xFFFF is not a conn_id the stack issues.
+#define BLE_CONSOLE_NO_SESSION 0xFFFF
 
 #if defined(ARDUINO_ARCH_ESP32)
 
@@ -49,9 +84,17 @@
 class BleConsole : public Print {
 public:
   using Print::write;           // keep Print's other write() overloads visible
-  bool begin(const char *deviceName);
 
-  bool connected() const { return _connected; }
+  // Attaches the NUS to a server somebody else created and will advertise.
+  bool begin(BLEServer *server);
+
+  bool connected() const { return _session != BLE_CONSOLE_NO_SESSION; }
+
+  // --- session ------------------------------------------------------------
+  bool     hasSession() const { return _session != BLE_CONSOLE_NO_SESSION; }
+  uint16_t session()    const { return _session; }
+  void     claimSession(uint16_t connId);
+  uint32_t rejectedWrites() const { return _rejected; }
 
   // Stream-ish half, so the sketch's console reader treats this exactly as it
   // treats Serial.
@@ -65,17 +108,18 @@ public:
   void   flush() override;
 
   // --- called from the BLE stack's own task, not from loop() -------------
-  void _onConnect();
-  void _onDisconnect();
-  void _onWrite(const uint8_t *data, size_t n);
-  void _onMtu(uint16_t mtu) { _mtu = mtu; }
+  // Forwarded by BleAccess, which owns the server's single callbacks slot.
+  void _onConnect(uint16_t connId);
+  void _onDisconnect(uint16_t connId);
+  void _onWrite(uint16_t connId, const uint8_t *data, size_t n);
+  void _onMtu(uint16_t connId, uint16_t mtu);
 
 private:
   BLECharacteristic *_txChar = nullptr;
-  BLEServer         *_server = nullptr;
 
-  volatile bool _connected = false;
-  uint16_t      _mtu       = BLE_DEFAULT_MTU;
+  volatile uint16_t _session  = BLE_CONSOLE_NO_SESSION;
+  volatile uint32_t _rejected = 0;
+  uint16_t          _mtu      = BLE_DEFAULT_MTU;
 
   uint8_t  _tx[BLE_TX_BUFFER];
   uint16_t _txLen = 0;
@@ -86,34 +130,16 @@ private:
 
 // --------------------------------------------------------------- callbacks
 
-class BleConsoleServerCallbacks : public BLEServerCallbacks {
-public:
-  explicit BleConsoleServerCallbacks(BleConsole *c) : _c(c) {}
-  void onConnect(BLEServer *s) override { (void)s; _c->_onConnect(); }
-  void onDisconnect(BLEServer *s) override {
-    _c->_onDisconnect();
-    // Without this the board becomes invisible after the first disconnect,
-    // which reads as a dead device rather than a closed session.
-    s->startAdvertising();
-  }
-  void onMtuChanged(BLEServer *s, esp_ble_gatts_cb_param_t *param) override {
-    (void)s;
-    _c->_onMtu(param->mtu.mtu);
-  }
-private:
-  BleConsole *_c;
-};
-
 class BleConsoleRxCallbacks : public BLECharacteristicCallbacks {
 public:
   explicit BleConsoleRxCallbacks(BleConsole *c) : _c(c) {}
-  void onWrite(BLECharacteristic *ch) override {
+  void onWrite(BLECharacteristic *ch, esp_ble_gatts_cb_param_t *param) override {
     // getData()/getLength(), not getValue(): getValue()'s return type changed
     // from std::string to String between ESP32 core 2.x and 3.x, so a sketch
     // written against either fails to build on the other. These two have been
     // stable across both, and they avoid the copy as well.
     size_t n = ch->getLength();
-    if (n) _c->_onWrite(ch->getData(), n);
+    if (n) _c->_onWrite(param->write.conn_id, ch->getData(), n);
   }
 private:
   BleConsole *_c;
@@ -121,54 +147,61 @@ private:
 
 // --------------------------------------------------------------- inline impl
 
-inline bool BleConsole::begin(const char *deviceName) {
-  BLEDevice::init(deviceName);
+inline bool BleConsole::begin(BLEServer *server) {
+  if (!server) return false;
 
-  // Every dBm of transmit power is paid for on every connection event, and a
-  // dongle and a phone in the same car are never more than a metre apart.
-  // -12 dBm keeps a comfortable link at roughly two thirds of the peak current
-  // of the 0 dBm default (datasheet: 176 mA at 0 dBm, 116 mA at -15 dBm).
-  BLEDevice::setPower(ESP_PWR_LVL_N12);
+  BLEService *svc = server->createService(BLE_NUS_SERVICE);
 
-  _server = BLEDevice::createServer();
-  _server->setCallbacks(new BleConsoleServerCallbacks(this));
-
-  BLEService *svc = _server->createService(BLE_NUS_SERVICE);
+  const esp_gatt_perm_t perm =
+      (esp_gatt_perm_t)(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
 
   _txChar = svc->createCharacteristic(BLE_NUS_TX_CHAR, BLECharacteristic::PROPERTY_NOTIFY);
-  _txChar->addDescriptor(new BLE2902());
+  _txChar->setAccessPermissions(perm);
+
+  // The descriptor, not the characteristic, is the gate on this direction.
+  // Left at its default it is ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, and an
+  // unauthenticated central could subscribe to the console output.
+  BLE2902 *cccd = new BLE2902();
+  cccd->setAccessPermissions(perm);
+  _txChar->addDescriptor(cccd);
 
   BLECharacteristic *rxChar = svc->createCharacteristic(
-      BLE_NUS_RX_CHAR,
-      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+      BLE_NUS_RX_CHAR, BLECharacteristic::PROPERTY_WRITE);
+  rxChar->setAccessPermissions(perm);
   rxChar->setCallbacks(new BleConsoleRxCallbacks(this));
 
+  // Permissions are captured here.  Anything set after this call is a no-op
+  // against an attribute the stack has already published.
   svc->start();
-
-  BLEAdvertising *adv = BLEDevice::getAdvertising();
-  adv->addServiceUUID(BLE_NUS_SERVICE);
-  adv->setScanResponse(true);
-  // Advertising is the standing cost while nobody is connected.  160 * 0.625 ms
-  // = 100 ms, slow enough to be cheap and fast enough that the app finds the
-  // board in well under a second.
-  adv->setMinInterval(160);
-  adv->setMaxInterval(160);
-  BLEDevice::startAdvertising();
-
   return true;
 }
 
-inline void BleConsole::_onConnect() {
-  _connected = true;
-  _mtu       = BLE_DEFAULT_MTU;
+inline void BleConsole::claimSession(uint16_t connId) {
+  _session = connId;
+  _mtu     = BLE_DEFAULT_MTU;   // per session: the last peer's MTU is not ours
+  _txLen   = 0;
+  _rxHead  = _rxTail = 0;       // no half-typed line from the previous owner
 }
 
-inline void BleConsole::_onDisconnect() {
-  _connected = false;
-  _txLen     = 0;
+inline void BleConsole::_onConnect(uint16_t connId) {
+  if (_session == BLE_CONSOLE_NO_SESSION) claimSession(connId);
 }
 
-inline void BleConsole::_onWrite(const uint8_t *data, size_t n) {
+inline void BleConsole::_onDisconnect(uint16_t connId) {
+  // Only the session owner leaving closes the console.  The old code cleared a
+  // single `connected` flag on any disconnect, so with two phones attached the
+  // first one to leave silently muted the board for the other.
+  if (connId != _session) return;
+  _session = BLE_CONSOLE_NO_SESSION;
+  _txLen   = 0;
+}
+
+inline void BleConsole::_onMtu(uint16_t connId, uint16_t mtu) {
+  if (connId == _session) _mtu = mtu;
+}
+
+inline void BleConsole::_onWrite(uint16_t connId, const uint8_t *data, size_t n) {
+  if (connId != _session) { _rejected++; return; }
   for (size_t i = 0; i < n; i++) {
     uint16_t next = (uint16_t)((_rxHead + 1) & (BLE_RX_BUFFER - 1));
     if (next == _rxTail) return;              // full: drop rather than corrupt
@@ -185,7 +218,7 @@ inline int BleConsole::read() {
 }
 
 inline size_t BleConsole::write(uint8_t c) {
-  if (!_connected) return 1;                  // nobody listening; drop it
+  if (!connected()) return 1;                 // nobody listening; drop it
   if (_txLen < sizeof(_tx)) _tx[_txLen++] = c;
 
   uint16_t packet = (uint16_t)(_mtu > 3 ? _mtu - 3 : 20);
@@ -200,7 +233,10 @@ inline size_t BleConsole::write(const uint8_t *buf, size_t n) {
 }
 
 inline void BleConsole::flush() {
-  if (!_connected || _txLen == 0 || _txChar == nullptr) { _txLen = 0; return; }
+  if (!connected() || _txLen == 0 || _txChar == nullptr) { _txLen = 0; return; }
+  // notify() goes to every peer that subscribed, not only the session owner.
+  // Sizing against the session's MTU is still right: it is the connection whose
+  // commands are being answered, and every peer here is bonded.
   _txChar->setValue(_tx, _txLen);
   _txChar->notify();
   _txLen = 0;
@@ -208,15 +244,21 @@ inline void BleConsole::flush() {
 
 #else   // ---------------------------------------------------- host / AVR stub
 
+class BLEServer;
+
 class BleConsole : public Print {
 public:
   using Print::write;
-  bool   begin(const char *) { return false; }
-  bool   connected() const { return false; }
-  int    available() const { return 0; }
-  int    read() { return -1; }
-  size_t write(uint8_t) override { return 1; }
-  void   flush() override {}
+  bool     begin(BLEServer *) { return false; }
+  bool     connected() const { return false; }
+  bool     hasSession() const { return false; }
+  uint16_t session() const { return BLE_CONSOLE_NO_SESSION; }
+  void     claimSession(uint16_t) {}
+  uint32_t rejectedWrites() const { return 0; }
+  int      available() const { return 0; }
+  int      read() { return -1; }
+  size_t   write(uint8_t) override { return 1; }
+  void     flush() override {}
 };
 
 #endif

@@ -180,6 +180,9 @@ Three things on the A side shape the build:
         follower2/    bench mock ECU #1, "transmission"  (test rig only)
       libraries/
         CanObd/       ISO-TP transport + OBD-II codecs, shared by all three
+                      plus the BLE access layer: BleAccess, BleConsole,
+                      ResetTrigger, CanFrame
+                      plus the bus mode and frame sniffer: BusMode, Sniffer
       test/host/    host verification: no board, no Arduino toolchain
       tools/        link-libraries.sh
 
@@ -315,6 +318,295 @@ and eyes that stayed green would arrive as a blank head. The animal occupies
 72 of the adaptive layer's 108 dp, which puts its furthest corner 29.2 dp from
 the centre, inside the 33 dp the safe circle promises.
 
+## BLE security
+
+The console can clear stored faults, send arbitrary request bytes and drive
+service 08 on a live vehicle bus. Until now anything within radio range could
+do all three. `src/libraries/CanObd/BleAccess.h` is the door.
+
+**Pairing** is a static passkey with MITM and LE Secure Connections, bonded.
+Every characteristic carrying CAN data is `ENC_MITM` at the attribute level, so
+an unauthenticated link does not get a reduced view of the board -- it gets an
+empty one. The passkey is one constant at the top of that file and is printed to
+the **USB serial console only**: once this is running, the BLE console is behind
+the very characteristic you need the passkey to reach, so USB is the only
+bootstrap channel there is.
+
+**Lockdown.** Two phones may be enrolled (`maxBonds`, held in NVS, clamped 1-2,
+changeable at runtime from a bonded phone). Once the slots are full the board
+advertises to those two and refuses further pairing. Both may be connected at
+once; the *console* is claimed by one of them, because one receive ring and one
+line buffer cannot serve two people typing.
+
+**Recovery** is the part worth being paranoid about, because every mistake in
+the first two lands there -- a dongle sealed behind a dash holding a bond for a
+phone that no longer exists has to come out with a trim tool. Two ways back:
+
+1. **A jumper on D7.** Held to ground for three seconds, every bond is erased
+   and pairing reopens. Level-and-hold rather than an edge, because the
+   alternative is a chafed wire wiping the bonds on a speed bump.
+2. **The fob.** Five unlock presses inside three seconds with the ignition off
+   *arms* the reset; five lock presses cancel it; the next ignition-on spends
+   it. Two stages because one is not safe: a spurious arm costs nothing and is
+   visible in the app, and it takes a deliberate second act, with the key, to
+   spend it. The armed flag lives in NVS because the board loses power between
+   the two.
+
+The fob half is written and tested but **deliberately inert** -- see the TODO in
+`setup()`. Three separate things stop a fob frame reaching it: the acceptance
+filters pass only OBD response IDs, the rail policy powers the CAN half down
+while parked, and this car's body bus is 125 kbit/s against a controller
+initialised at 500. That last one is a different bus, not a filter setting. So
+the matchers are left unbound, which makes them inert by construction rather
+than merely unlikely to fire -- the only safe state for a placeholder whose job
+is erasing bonds.
+
+### Four traps in the ESP32 BLE wrapper
+
+Verified against the installed core (`2.0.18-arduino.5`), and all four are
+silent -- the same shape of problem as the `mcp_can` traps below.
+
+1. `BLESecurity::setStaticPIN()` **finishes by setting `ESP_LE_AUTH_REQ_SC_ONLY`**
+   -- no MITM bit, no bonding bit. Call it *before* `setAuthenticationMode()`,
+   never after. Get this backwards and pairing still succeeds, still shows a
+   passkey prompt, and stores no bond: every reboot asks again and lockdown can
+   never engage.
+2. `BLEDevice::whiteListAdd()` hardcodes `BLE_WL_ADDR_TYPE_PUBLIC` -- the core's
+   own source comments it `// HACK!!!`. A phone's bonded identity address is
+   random-static, so that entry sits in the controller matching nothing. Call
+   `esp_ble_gap_update_whitelist()` directly with the type taken from the bond.
+3. **Attribute permissions are captured when the service starts**, not when the
+   attribute is written. `BLEService::start()` hands `m_permissions` to
+   `esp_ble_gatts_add_char()`; a `setAccessPermissions()` after that is a no-op
+   against an attribute already published.
+4. **A write is answered `ESP_GATT_OK` before `onWrite()` is invoked**, so no
+   application-level ATT error is reachable. Every refusal is reported instead
+   through the state characteristic, with a sequence number -- without it a
+   client cannot tell "refused" from "never arrived".
+
+And one that is not the wrapper's fault: `ESP_GATT_PERM_READ_ENC_MITM` on a
+notify-only characteristic does nothing, because read permissions are never
+consulted for a notification the server pushes. **The CCCD's write permission is
+the entire gate** on the board-to-phone direction, and it defaults to wide open.
+
+### Where this is weak
+
+- **The passkey is a repo constant**, as specified. A stolen repo is then a
+  master key for every unit built from it. Deriving it from the efuse MAC at
+  first boot, with the constant as an override, is one function at the same call
+  site.
+- **Forget-peer takes a bare index.** The bond list reorders after a removal, so
+  a write that races a reconnect drops the wrong phone. The state characteristic
+  publishes a generation counter and the app refuses a stale index, which
+  narrows the window rather than closing it; carrying the address would close
+  it.
+- **The whitelist is a discoverability control, not an access control.**
+  Matching a phone that rotates its address depends on the controller's
+  resolving list being populated from the bond's IRK, and it is the single most
+  likely thing here to behave differently on real hardware. The design is
+  arranged so that failing open is cosmetic: a stranger who slips past sees an
+  empty, unreadable GATT database. `whitelist` on the console prints what was
+  actually filed, and with which address type.
+- **Listening for fob presses while parked contradicts the power budget.** It
+  means the CAN half stays powered -- 23 mA that `docs/power-budget.html` is
+  explicitly trying to remove, in a car with a history of flat batteries. The
+  MCP2515's sleep mode with wake-on-bus-activity preserves both, but only if the
+  transceiver has a standby pin. The TJA1050 does not, which is part of why the
+  transceiver swap is on the list.
+
+## Listen-only by default
+
+The node boots **passive** and stays that way until somebody asks otherwise.
+The MCP2515 is put in Listen-Only mode, which is not a software convention: the
+protocol engine is disconnected from the bus and drives nothing at all — no
+transmitted frames, **no ACK bits**, no error frames. A bus analyser on the
+same wires cannot tell this node is attached.
+
+    mode                 report it
+    mode write           allow transmission
+    mode listen          go back
+
+Three properties, in the order they matter:
+
+1. **Listen-only is what a `BusMode` *is*.** The member is initialised to it, so
+   a `BusMode` nobody configured is passive and forgetting a call fails towards
+   silence rather than towards a live transmitter.
+2. **Write mode is never persisted, and cannot be.** `BusMode` holds no store
+   and takes none — no `Preferences`, no template parameter, nothing. That is
+   the guarantee. A comment saying "do not save this" is one careless commit
+   from being false; a class with nowhere to write it cannot become false.
+   Reboot, brown-out and ignition cycle all land back in listen-only because
+   RAM is the only place the state ever was.
+3. **The silicon is the enforcement.** `allowTransmit()` exists to fail fast and
+   say why, not to be the wall — gating `sendMsgBuf()` in software would leave
+   the controller ACKing every frame it accepted, and a node that ACKs is a node
+   that is participating. (It also hides a real failure: on a bus where this is
+   the only listener, its ACK is what stops the actual transmitter
+   error-flagging.)
+
+Everything that transmits follows from it. `scan`, `dtc`, `clear`, `raw`, the
+lamp buttons and `mon` are all refused with a message rather than a timeout,
+because a request that vanishes into a silent chip reads as a wiring fault. Flow
+control is a transmission too, so `IsoTpRx` grows a `silent` flag: a single-frame
+reply still reassembles, and a segmented one is abandoned rather than left
+waiting on a clear-to-send that can never be sent.
+
+**The opening `scan` in `setup()` is gone**, and its absence is the point. It
+would now be refused on every boot, training whoever reads the console to skip
+the one message saying the bus is protected — and a tool that starts by talking
+to a car it has just been plugged into is the wrong default anyway.
+
+One ordering trap, and it is the `mcp_can` traps all over again: `mcp2515_init()`
+ends with `mcpMode = MCP_LOOPBACK` and leaves the chip there, and
+`init_Mask`/`init_Filt` walk it through configuration mode and back to whatever
+`mcpMode` last held. So the mode has to be re-asserted after `begin()` **and**
+after every filter change, which is why `canApplyFilters()` in `leader.ino` does
+both together and nothing else calls either half on its own.
+
+### The read-only toggle, in both apps
+
+Both builds get a **read-only toggle** in Settings, defaulted on, and a small
+translucent **status icon** in the top-right corner of the main screen. Two
+things about the toggle are load-bearing:
+
+- It renders `AccessState.busModeWrite` — what the board reported — and there is
+  no local "intended" value to fall back on. That is what makes it visibly reset
+  itself on reconnect rather than appearing to remember the last session.
+- Firmware from before this feature sends a seven-byte state packet with no mode
+  in it, and the app says so rather than drawing a confident "read-only". That
+  is the safe state, and claiming it without hearing it is exactly the failure a
+  read-only indicator exists to prevent.
+
+The badge is weighted unevenly on purpose: listen-only is a low-opacity outline
+that sits behind whatever the screen is for, and write mode is opaque, filled and
+warn-coloured. An indicator drawn with equal weight in both states is one nobody
+reads, and the state worth noticing is the riskier one.
+
+## The CAN sniffer
+
+    sniff on         stream every id on the bus
+    sniff off        filters back to 0x7E8-0x7EF
+    sniff            counters
+
+The forwarding-every-frame version of this does not survive contact with a car.
+A 500 kbit/s bus at half load is a few thousand frames a second — roughly
+130 kB/s once formatted as text — into a BLE link that carries about 2 kB/s at a
+100 ms connection interval. Three orders of magnitude short, and the queue grows
+without bound.
+
+So `Sniffer.h` collapses the feed where the whole picture is:
+
+- **One entry per ID**, and a repeated frame with an unchanged payload is
+  counted and dropped. The grid wants the *current* value of each ID; a frame
+  that changed nothing carries none. A 10 ms heartbeat costs one line, ever.
+- **Two rate limits**: 25 ms between any two lines (40 lines/s, ~1.3 kB/s) and
+  200 ms per ID, so one fast-changing ID cannot own the budget.
+- **Round robin.** The scan for the next line resumes after the last one sent
+  rather than restarting at zero. This is the part that makes the feature work:
+  the point of the grid is spotting the *one* ID that answers a brake pedal, and
+  a scan that restarted at index 0 would spend every line on whatever chatter
+  sits at the top of the table and starve it forever.
+- **Dropped, not queued.** What did not fit the budget is discarded rather than
+  buffered, so every line carries the payload current when it went out. A queue
+  would grow without bound and eventually emit a recording of the past.
+
+The wire format rides the ordinary console pipe, because there is only ever one
+console:
+
+    !R                              reset — a session starts, drop every row
+    !1A0 8 00 11 22 33 44 55 66 77  this ID now holds these bytes
+
+The app routes `!` lines to the grid and keeps them out of the console log; at
+40 rows a second they would evict a minute of useful output inside a minute.
+
+**Sniffing opens the acceptance filters completely**, which deliberately gives up
+the protection `canObdSetFilters()` exists to provide. On a busy bus frames
+*will* be dropped. A sniffer survives that — the next frame carrying an ID puts
+its row right — and a transaction does not, which is why this is a mode rather
+than something left on. `canObdAcceptAll()` says so at the call site.
+
+### The grid, on the Mac
+
+One row per CAN ID, in ID order, updated in place; eight fixed byte columns so a
+changing byte stays in the same place; the tag, if there is one. A changed byte
+lights green and fades back over three seconds, **per byte rather than per row**,
+because knowing *which* column answered the pedal is most of the information.
+
+**The noise filter** is a manual toggle, and its asymmetry is the whole workflow
+rather than an oversight:
+
+- while it is on, any row whose payload moves is hidden, so the ambient chatter
+  drains away;
+- turning it **off does not bring them back** — that is the point. Now press the
+  brake pedal, and the only rows that appear or light up are the ones that
+  answered it. Restoring on the way out would drown the second half of the
+  sequence in the chatter the first half just removed;
+- nothing is discarded. Hidden rows keep updating in the background and
+  **Restore hidden** brings every one back with its current value.
+
+**Tags** are per vehicle and survive between sessions, in
+`tags.json` in the app support directory. Two scopes and a precedence:
+
+| Scope | Key | Applies to |
+|---|---|---|
+| Unique by VIN | the 17 characters | this exact car |
+| Unique by vehicle type | VIN chars 1–8 + char 10 | every car built to the same pattern |
+
+The type key is WMI + VDS + model-year code — manufacturer, model, body, engine,
+series and year — and deliberately **not** the check digit, plant code or serial,
+which are exactly what make one car different from an identical one. Two 2016
+Outbacks of the same trim share `4S4BSBNCG`; a 2017 does not.
+
+**A VIN tag always wins over an inherited vehicle-type tag.** Trim levels differ
+on the bus — a higher trim carries modules the base car does not — so a single
+car has to be correctable without corrupting the library shared with every other
+one. Both scopes are offered on every edit, whatever the setting says; the
+setting only picks which is offered first.
+
+The key is built from raw characters, never from the decoded year or
+manufacturer name. Those are display conveniences, they can be wrong for a
+manufacturer that does not follow the North American conventions, and a library
+keyed on them would be corrupted by a bad lookup table.
+
+The VIN is read over standard mode 09 PID 02 — which is a **request**, so it
+needs write mode. The grid is a listen-mode tool and none of it may depend on
+that, so: the last VIN is remembered between sessions, and one can be typed in
+by hand. The check digit is validated and a failure is *flagged rather than
+rejected* — it is mandatory in North America and optional elsewhere, so
+legitimate VINs fail it, but a VIN mis-transcribed from a windscreen otherwise
+becomes a permanent, separate library for a car that does not exist.
+
+Mac-only, and the reason is the table: eight byte columns plus an ID and a tag,
+read at a glance while your other hand is on a control. That wants a desk.
+
+## Where the bus mode and the sniffer are weak
+
+- **Listen-only protects the bus, not the car.** Any bonded phone can turn write
+  mode on; there is no second permission tier, as specified. It is a guard
+  against an accident and against booting into an unattended transmitting state,
+  not against somebody who already has the passkey.
+- **The mode is confirmed, but only as far as the chip's own register.**
+  `mcp2515_requestNewMode()` writes CANCTRL in a loop and reads CANSTAT back,
+  failing after 200 ms if the chip never reports the mode — so a `setMode()`
+  returning `CAN_OK` is a read-back rather than a hope, and `BusMode` treats a
+  non-OK return as "this node does not have the mode it asked for". A chip that
+  reports a mode it is not in is undetectable from here, and would need a second
+  node on the bench to catch.
+- **Sniffing drops frames on a busy bus.** Two receive buffers against a frame
+  every 222–260 µs, with the filters wide open. A row that updates late is
+  harmless; an ID that appears exactly once in a session can be missed
+  altogether, which matters for one-shot events and not for anything periodic.
+- **The vehicle-type key trusts the VDS to encode trim.** It does on the cars
+  this was built against, but the VDS is manufacturer territory — where a maker
+  does not put the series in it, "unique by vehicle type" is broader than it
+  reads, and a shared tag can be wrong on a car that shares the key. The VIN
+  override is the answer, which is why it is always offered.
+- **Automatic VIN identification needs write mode**, because mode 09 PID 02 is a
+  request. Remembering the last VIN and accepting a typed one keeps the grid
+  usable while passive, but the *automatic* half of "recognises which car it is
+  plugged into" is only automatic once you have allowed transmission at least
+  once for that car.
+
 ## Power
 
 The node draws about **64 mA** as it stands, against a 20–30 mA target. The
@@ -329,18 +621,48 @@ the last stretch being a firmware problem.
     make check                  # firmware suites + app analyze + app tests
     make -C src/test/host check # firmware only
 
-Two suites, 126 checks, neither needs hardware. The shim in
+Four suites, 235 firmware checks and 51 app tests, none of which needs
+hardware. The shim in
 `src/test/host/shim/` must agree with the real driver on type *identity*, not
 just on width -- it once typedef'd `INT32U` to `uint32_t`, which made the
 `readMsgBuf` mismatch described below impossible to reproduce here: both suites
 passed and the board rejected the same source. A shim more permissive than the
 thing it stands in for cannot fail the way the real build fails.
 
+A second rule the shim has to follow, learned the same way: it must define
+every name the sketches use, including the ones that look like they come for
+free. `leader.ino` names pins as `D2`/`D10`/`D13` rather than as bare integers,
+and until those constants were added to `shim/Arduino.h` the integration suite
+did not compile at all -- so the whole thing reported as one build error rather
+than as 44 failures, which is a much easier failure to walk past. The values
+mirror Arduino's remapped block (`Dn == n`), not Espressif's, because that is
+the core the board is built with.
+
 - **unit** -- ISO-TP frame bytes, flow control, block size and STmin pacing,
   the timeout paths, DTC and PID codecs, and the MCP2515 mask/filter register
   encoding.
+- **busmode** -- the bus mode and the sniffer, neither of which needs a sketch:
+  that a default-constructed `BusMode` is passive, that a transmit issued anyway
+  never reaches the bus, that a controller refusing the mode falls back to
+  listen-only rather than staying write, that the mode survives a filter
+  rewrite, and -- the one worth having -- that a slow-changing ID is not starved
+  by a fast one.
+- **reset** -- the two-stage BLE reset trigger: the press window across a
+  `millis()` rollover, the ignition gate, idempotent arming (asserted on the
+  *write count*, not just the flag, because a toggle that rewrites the same
+  value burns flash on every fob press), and the power-cut-between-stages case
+  that the whole feature exists for.
 - **integration** -- the three real sketches compiled unmodified and run
-  against each other on a simulated bus, exchanging actual transactions.
+  against each other on a simulated bus, exchanging actual transactions. It now
+  opens by proving the node boots passive: a `scan` puts nothing on the wire,
+  and the frame count either side of it is the assertion. The shim models the
+  MCP2515's operating mode for that -- including `begin()` leaving the chip in
+  loopback, which is what `mcp2515_init()` actually does and what would
+  otherwise let a forgotten `setMode()` pass on the host and fail on the board.
+
+The app's own tests cover the pieces a screen would only hide: what counts as a
+change, what the noise filter does to a row and what "recoverable" means, VIN
+decoding and the two tag scopes, and the seven-versus-eight-byte state packet.
 
 ## Addressing
 
@@ -387,5 +709,13 @@ value*, where the same mismatch is a silent, correct integer conversion.
 
 ## Next
 
-BLE. Everything the leader prints already goes through a single `Print *`, so
-moving the console to a characteristic is a one-line change at that seam.
+The CAN front end. Replacing the MCP2515 is now the thing that unblocks
+everything else: it is the 23 mA the power budget cannot reach, it is why the
+reset trigger is wired but deaf, and until it lands the fob and ignition frame
+IDs cannot be captured at all -- `sniff on` is now the tool that would capture
+them, and it is pointed at the wrong bus. The body network this car puts the fob
+on is 125 kbit/s on A6/A16, against a controller initialised at 500 on A17/A7.
+That is a second front end, not a filter setting.
+
+Sleep with wake-on-bus-activity is the property to select for -- without it,
+listening while parked and hitting 20-30 mA remain mutually exclusive.

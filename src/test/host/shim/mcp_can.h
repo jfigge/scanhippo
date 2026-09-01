@@ -34,10 +34,17 @@ typedef uint8_t  INT8U;
 
 #define MCP_ANY     3
 #define MCP_STDEXT  0
-#define MCP_NORMAL  0x00
 #define MCP_8MHZ    2
 #define MCP_16MHZ   1
 #define CAN_500KBPS 13
+
+// CANCTRL operation modes, spelled and valued as mcp_can_dfs.h spells them.
+// LISTENONLY is the one that carries weight here: on the real part it stops
+// the protocol engine driving the bus at all, ACK bit included, and that is a
+// property no amount of `if` in the firmware can stand in for.
+#define MCP_NORMAL     0x00
+#define MCP_LOOPBACK   0x40
+#define MCP_LISTENONLY 0x60
 
 struct Frame {
   uint32_t    id;
@@ -69,15 +76,43 @@ public:
   bool     filtering = false;      // MCP_ANY leaves this false, as it must
   size_t   cursor    = 0;
 
+  /*
+     The operating mode, modelled rather than ignored.
+
+     MCP_NORMAL by default so a directly-constructed mock node is usable
+     without a bring-up sequence -- test_isotp builds several that way.
+     begin() then moves it to LOOPBACK, which is not an approximation: it is
+     what mcp2515_init() actually leaves behind, and it is why every sketch
+     here has to call setMode() afterwards.  A shim that came up in NORMAL
+     would make a forgotten setMode() pass on the host and fail on the board,
+     which is the exact failure this shim's INT32U comment was written about.
+  */
+  INT8U mode      = MCP_NORMAL;
+  bool  modeFails = false;         // let a test drive the refusal path
+
   INT8U begin(INT8U idmode, INT8U, INT8U) {
     filtering = (idmode != MCP_ANY);
     cursor    = bus->frames.size();
+    mode      = MCP_LOOPBACK;
     return CAN_OK;
   }
-  INT8U setMode(INT8U) { return CAN_OK; }
+
+  INT8U setMode(INT8U m) {
+    if (modeFails) return 1;
+    mode = m;
+    return CAN_OK;
+  }
 
   INT8U sendMsgBuf(INT32U id, INT8U ext, INT8U len, INT8U *buf) {
     (void)ext;
+    // Listen-only means the transmitter is not connected to the bus at all.
+    // The real part leaves TXREQ pending and the driver eventually reports a
+    // timeout; what matters to every test above is that nothing reaches the
+    // wire and the caller is told.  Loopback is silent to others for the same
+    // reason -- the frame never leaves the chip.
+    if (mode == MCP_LISTENONLY) return 1;
+    if (mode == MCP_LOOPBACK)   return CAN_OK;
+
     Frame f;
     f.id   = id;
     f.len  = len;

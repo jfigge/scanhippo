@@ -1,0 +1,11 @@
+{
+  "board": {},
+  "boards": [],
+  "libraries": {"pinned_footprint_libs": [], "pinned_symbol_libs": []},
+  "meta": {"filename": "12v-frontend-th.kicad_pro", "version": 1},
+  "net_settings": {},
+  "pcbnew": {},
+  "schematic": {"legacy_lib_dir": "", "legacy_lib_list": []},
+  "sheets": [["f760f44f-ef7e-40b3-b334-eaa51e8a6ea9", "Root"]],
+  "text_variables": {}
+}

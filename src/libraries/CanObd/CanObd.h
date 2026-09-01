@@ -51,4 +51,25 @@ inline void canObdSetFilters(MCP_CAN &can, uint32_t mask, uint32_t f0, uint32_t 
   can.init_Filt(5, 0, f1   << 16);
 }
 
+/*
+   Open the filters completely: a mask of zero compares no bits, so every
+   filter matches every frame and the whole bus reaches the controller.
+
+   This is the exact opposite of what the arithmetic above exists to prevent,
+   and it is correct for precisely one job -- sniffing, where the point is to
+   see traffic this node was never addressed by.  Everything the comment above
+   says about two receive buffers and a frame every 222-260 us still applies:
+   with the filters open on a busy bus, frames *will* be dropped.  A sniffer
+   survives that (the next frame carrying an ID puts its row right); a
+   transaction does not, which is why this is a mode and not a default.
+
+   Restore canObdSetFilters() the moment the sniffing stops.  And note that
+   init_Mask/init_Filt walk the controller through CONFIG and back to whatever
+   mode it last held, so whatever owns the bus mode has to re-assert it
+   afterwards -- see BusMode::apply().
+*/
+inline void canObdAcceptAll(MCP_CAN &can) {
+  canObdSetFilters(can, 0x000, 0x000, 0x000);
+}
+
 #endif

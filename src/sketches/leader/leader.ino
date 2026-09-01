@@ -18,12 +18,21 @@
         characteristic is a one-line change, because nothing below this
         comment knows which one it is talking to.
 
+   THE NODE BOOTS PASSIVE.  The MCP2515 comes up in listen-only mode on every
+   power-up, and stays there until somebody asks for `mode write` -- which is
+   never remembered, so the next boot is passive again.  Nothing is
+   transmitted in that state: no frames, no ACK bits, no error frames.  See
+   BusMode.h for why the state has nowhere to be saved to, rather than merely
+   not being saved.
+
    Serial console, 115200 -- type `help`.
 
    Wiring
      MCP2515  VCC -> 5V,  GND -> GND
               CS  -> D10, SI -> D11, SO -> D12, SCK -> D13, INT -> D2
      Buttons  D3 -> button -> GND,  D4 -> button -> GND  (internal pull-ups)
+     Recovery D7 -> jumper -> GND, held 3 s, erases every BLE bond
+              (internal pull-up; leave it open in normal use)
 
    Note on levels: the ESP32-S3 pins are not 5V tolerant.  If the MCP2515
    module is running from 5V, its SO output needs a divider or a level
@@ -36,6 +45,11 @@
 #include <CanObd.h>
 #include <Obd2Pids.h>
 #include <BleConsole.h>
+#include <CanFrame.h>
+#include <BusMode.h>
+#include <Sniffer.h>
+#include <ResetTrigger.h>
+#include <BleAccess.h>
 #include "leader_types.h"
 
 // ---------------------------------------------------------------- config
@@ -58,6 +72,23 @@ const uint8_t CAN_SCK_PIN   = D13;
 const uint8_t CAN_MOSI_PIN  = D11;
 const uint8_t BTN_ECU0_PIN  = D3;
 const uint8_t BTN_ECU1_PIN  = D4;
+
+/*
+   BLE recovery.  Ground this pin for three seconds and every bond is erased,
+   the whitelist is cleared and the board goes back to accepting pairing.
+
+   It exists because the other way back in -- the fob and ignition sequence in
+   ResetTrigger.h -- depends on frame ids nobody has captured yet, and a dongle
+   sealed behind a dash with a bond for a phone that no longer exists is a
+   dongle that has to come out with a trim tool.
+
+   An int8_t passed to begin(), not a #define tested with #if.  Dn is a
+   `static constexpr uint8_t` on this core rather than a macro, so the
+   preprocessor cannot see it -- and worse, D7 is GPIO 7 under Arduino's core
+   and GPIO 10 under Espressif's.  A #define here would compile clean on both
+   and drive a different pin on one.  -1 means no pin is fitted.
+*/
+const int8_t  BOND_RESET_PIN = D7;
 
 #define MCP_CRYSTAL MCP_8MHZ
 
@@ -186,7 +217,30 @@ const uint8_t MONITOR_PID_COUNT = sizeof(MONITOR_PIDS) / sizeof(MONITOR_PIDS[0])
 MCP_CAN      CAN(CAN_CS_PIN);
 IsoTpRx<128> ch[OBD_ECU_COUNT];
 
-BleConsole ble;
+BleConsole   ble;
+BleAccessNvs bleNvs;
+BleAccess    bleAccess;
+
+/*
+   Listen-only or write, and the frame sniffer that only makes sense in the
+   first of those.
+
+   Both are plain members with no store behind them, which is the whole
+   argument for the bus mode: see BusMode.h.  The node boots passive, every
+   boot, because that is what a default-constructed BusMode is -- not because
+   anything here remembered to ask for it.
+*/
+BusMode      busMode;
+Sniffer<>    sniffer;
+
+/*
+   The two-stage "forget every phone" trigger.
+
+   Templated on the NVS wrapper rather than handed an interface: the armed flag
+   has to cross a power cut, and the store is the only part of this that cannot
+   be exercised on the host.  See ResetTrigger.h.
+*/
+ResetTrigger<BleAccessNvs> trigger;
 
 /*
    Everything the leader says goes to both pipes at once.  Keeping USB alive
@@ -480,10 +534,76 @@ static void canRailTouch() {
   }
 }
 
+/*
+   Acceptance filters and bus mode, always together and always in this order.
+
+   Sniffing needs the filters open and diagnostics needs them shut, so this is
+   the one place that decides which.  The bus mode is re-asserted at the end
+   rather than assumed, because both of the calls above it move the controller:
+   begin() leaves it in loopback, and init_Mask/init_Filt walk it through
+   configuration mode and back.  Neither is obvious from the call site, and
+   getting it wrong produces a node that receives nothing and looks unwired.
+*/
+static void canApplyFilters() {
+  if (sniffer.enabled()) canObdAcceptAll(CAN);
+  else                   canObdSetFilters(CAN, 0x7F8, OBD_ID_RSP_BASE, OBD_ID_RSP_BASE);
+
+  if (!busMode.apply(CAN)) {
+    outln("MCP2515 refused the bus mode -- the node is staying passive");
+  }
+}
+
+/*
+   The only place the bus mode moves, whether the request came from the console
+   or from a phone.  Both paths land here so the app can never be driving a
+   code path the bench has not already covered.
+*/
+static bool applyBusMode(BusMode::Mode want) {
+  // The controller has to be awake to be told anything, and with a rail switch
+  // fitted it may not be.  Bringing it up re-applies the *current* mode on the
+  // way through, which is harmless -- the change lands immediately after.
+  canRailTouch();
+
+  const bool ok = busMode.set(CAN, want);
+
+  // A passive node cannot poll, so a mode change stops the poller rather than
+  // leaving it to refuse a request twice a second for the rest of the session.
+  if (busMode.listenOnly() && monitorOn) {
+    monitorOn = false;
+    outln("  monitor stopped -- polling is a transmission");
+  }
+
+  // Flow control is a transmission too.  See the note on IsoTpRx::silent.
+  for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) ch[i].silent = busMode.listenOnly();
+
+  bleAccess.reportBusMode((uint8_t)busMode.mode());
+
+  outf("bus mode %s%s\r\n", BusMode::name(busMode.mode()),
+       ok ? "" : "  -- the controller refused the change");
+  return ok;
+}
+
 static bool sendRequest(bool functional, uint8_t ecu, const uint8_t *payload,
                         uint8_t len, bool quiet = false) {
   if (txn.active) { if (!quiet) outln("busy: a request is already outstanding"); return false; }
   if (len == 0 || len > 7) return false;      // an OBD request is always one frame
+
+  /*
+     The software half of the listen-only guarantee.  The controller is the
+     enforcement -- it is in MCP2515 Listen-Only mode and would not drive the
+     bus whatever this function did -- but a request that simply disappeared
+     into a silent chip would reach the app as a timeout, which reads as a
+     wiring fault rather than as a setting.
+
+     Printed even when `quiet` is set.  Everything else quiet suppresses is
+     routine monitor chatter; a refusal never is, and the one thing the app
+     must never do is fail silently here.
+  */
+  if (!busMode.allowTransmit()) {
+    outln("refused: the bus is in listen-only mode -- nothing was transmitted");
+    outln("  `mode write` allows it, until the next reboot");
+    return false;
+  }
 
   canRailTouch();                             // no bus without power on it
 
@@ -594,6 +714,91 @@ static void cmdRail(const char *arg) {
 #endif
 }
 
+/*
+   The console side of the access module.
+
+   `bonds` is the only way to see what the radio is doing from a bench, and
+   `whitelist` is the only way to see whether lockdown will actually work --
+   an entry filed under the wrong address type looks identical to a correct one
+   from everywhere except here.
+*/
+static void cmdBonds(const char *a1, const char *a2) {
+  if (a1 && !strcmp(a1, "forget")) {
+    if (!a2) { outln("usage: bonds forget <index>   (see `bonds`)"); return; }
+    uint8_t idx = (uint8_t)atoi(a2);
+    if (bleAccess.forgetPeer(idx)) outf("bond %u forgotten\r\n", idx);
+    else                           outf("no bond at index %u\r\n", idx);
+    return;
+  }
+  if (a1 && !strcmp(a1, "erase")) {
+    // Deliberately not reachable from the phone: the control characteristic
+    // exposes forget-one, not forget-all.  A central that has been compromised
+    // should not be able to lock the owner out of their own board.
+    bleAccess.eraseAllBonds("`bonds erase` from the console");
+    return;
+  }
+  if (a1) { outln("usage: bonds | bonds forget <n> | bonds erase"); return; }
+  bleAccess.report(*io);
+}
+
+/*
+   The bus mode, from the console.
+
+   `mode` alone reports; `mode listen` and `mode write` move it.  There is
+   deliberately no `mode save`: see BusMode.h for why the state has nowhere to
+   be saved to.
+*/
+static void cmdMode(const char *arg) {
+  if (arg) {
+    if      (!strcmp(arg, "listen") || !strcmp(arg, "listen-only")) applyBusMode(BusMode::ListenOnly);
+    else if (!strcmp(arg, "write"))                                 applyBusMode(BusMode::Write);
+    else outln("usage: mode | mode listen | mode write");
+    return;
+  }
+
+  outf("bus mode %s\r\n", BusMode::name(busMode.mode()));
+  if (busMode.listenOnly()) {
+    outln("  the MCP2515 is in listen-only mode: it drives nothing at all");
+    outln("  no transmitted frames, no ACK bits, no error frames");
+  } else {
+    outln("  the node is a full participant on the bus and can transmit");
+  }
+  outf("  refused        %lu transmit attempt(s) while passive\r\n",
+       (unsigned long)busMode.refused());
+  outln("  listen-only is the boot default and write is never remembered:");
+  outln("  a reboot, a brown-out or an ignition cycle all come back passive");
+}
+
+/*
+   The sniffer, from the console.
+
+   Turning it on opens the acceptance filters, which is the one thing in this
+   sketch that deliberately gives up the protection canBringUp() exists to
+   provide -- so it says so, every time, rather than only in a header.
+*/
+static void cmdSniff(const char *arg) {
+  if (arg && (!strcmp(arg, "on") || !strcmp(arg, "off"))) {
+    const bool on = !strcmp(arg, "on");
+    sniffer.enable(on);
+    canRailTouch();          // the filters live in the controller, so wake it
+    canApplyFilters();
+
+    if (on) {
+      // The app clears its grid on this line.  Sent before the first frame, so
+      // a session can never start by drawing rows from the previous one.
+      outln(SNIFF_RESET_LINE);
+      outln("sniff on -- every id on the bus, reported when its bytes move");
+      outln("  acceptance filters are WIDE OPEN: frames will be dropped on a");
+      outln("  busy bus, which a sniffer survives and a transaction does not");
+    } else {
+      outln("sniff off -- filters back to 0x7E8-0x7EF");
+    }
+    return;
+  }
+  if (arg) { outln("usage: sniff | sniff on | sniff off"); return; }
+  sniffer.report(*io);
+}
+
 static void cmdPower(const char *arg) {
   if (arg) {
     uint32_t mhz = (uint32_t)atoi(arg);
@@ -616,6 +821,9 @@ static void cmdPower(const char *arg) {
   outf("  idle yield    %u ms, between transactions only\r\n", (unsigned)LOOP_IDLE_MS);
   outf("  BLE           %s\r\n", ble.connected() ? "connected" : "advertising, 100 ms interval");
   outln("  BLE TX power  -12 dBm");
+  outf("  BLE bonds     %u of %u, pairing %s\r\n",
+       bleAccess.bondCount(), bleAccess.maxBonds(),
+       bleAccess.pairingOpen() ? "open" : "closed");
   outf("  light sleep   %s\r\n", ENABLE_LIGHT_SLEEP ? "on" : "off (see ENABLE_LIGHT_SLEEP)");
   outf("  CAN rail      %s\r\n", CAN_RAIL_SET_PIN < 0 ? "always on (no switch fitted)"
                                                        : (canRailOn ? "up" : "down"));
@@ -635,10 +843,18 @@ static void cmdHelp() {
   outln("  lamp          show the tracked lamp state for every ECU seen");
   outln("  lamp <n> <0|1>  set the LED on ECU n; state moves only on the ack");
   outln("  raw <hex>...  send arbitrary request bytes, e.g. raw 01 0C");
+  outln("  mode          report the bus mode; listen-only is the boot default");
+  outln("  mode listen|write   passive, or allowed to transmit (never saved)");
+  outln("  sniff         report the frame sniffer");
+  outln("  sniff on|off  stream every id on the bus, reported when its bytes move");
   outln("  power         report the power configuration");
   outln("  power <mhz>   set the CPU clock: 80, 160 or 240");
   outln("  rail          report the CAN power rail");
   outln("  rail on|off   force it, for measuring");
+  outln("  bonds         report BLE bonding, pairing and lockdown state");
+  outln("  bonds forget <n>  drop one bonded phone by index");
+  outln("  bonds erase   drop them all -- the console-side recovery");
+  outln("  whitelist     what the controller was actually told to allow");
   outln("  help");
 }
 
@@ -669,8 +885,19 @@ static void handleLine(char *s) {
   if (!strcmp(cmd, "scan"))  { cmdScan(); return; }
   if (!strcmp(cmd, "power")) { cmdPower(a1); return; }
   if (!strcmp(cmd, "rail"))  { cmdRail(a1);  return; }
+  if (!strcmp(cmd, "mode"))  { cmdMode(a1);  return; }
+  if (!strcmp(cmd, "sniff")) { cmdSniff(a1); return; }
+  if (!strcmp(cmd, "bonds")) { cmdBonds(a1, a2); return; }
+  if (!strcmp(cmd, "whitelist")) { bleAccess.reportWhitelist(*io); return; }
 
   if (!strcmp(cmd, "mon")) {
+    // Refused up front rather than left to fail twice a second.  Turning it
+    // *off* is always allowed, whatever the mode.
+    if (!monitorOn && busMode.listenOnly()) {
+      outln("refused: monitor polls the bus, and the bus is listen-only");
+      outln("  `mode write` first, or use `sniff on` to watch it passively");
+      return;
+    }
     monitorOn = !monitorOn;
     tNextPoll = millis();
     outf("monitor %s\r\n", monitorOn ? "on" : "off");
@@ -809,8 +1036,7 @@ static void canBringUp() {
      only the handful of frames addressed to it and the rest never leave the
      controller.  Unfiltered, it drops frames it needed.
   */
-  canObdSetFilters(CAN, 0x7F8, OBD_ID_RSP_BASE, OBD_ID_RSP_BASE);
-  CAN.setMode(MCP_NORMAL);
+  canApplyFilters();
 
   // Anything half-reassembled when the power went away is gone.
   for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) ch[i].reset();
@@ -854,15 +1080,66 @@ void setup() {
   canBringUp();
 #endif
 
-  ble.begin(BLE_NAME);
+  /*
+     BleAccess owns the BLE stack and brings the console up as a passenger.
+     One module has to: BLEDevice::createServer() is not idempotent, the
+     server's callbacks slot holds one object, and advertising now follows a
+     bond count that only this module knows.
+  */
+  bleAccess.begin(BLE_NAME, bleNvs, ble, BOND_RESET_PIN);
+  trigger.begin(bleNvs);
+
+  /*
+     TODO -- the trigger is wired but deaf, and stays that way until the CAN
+     front end is replaced.
+
+     Three separate things stop a fob press reaching it today:
+
+       1. The acceptance filters below accept 0x7E8-0x7EF only -- OBD *response*
+          ids, which appear on the wire solely because this node asked.  Nothing
+          a key fob sends can get through them.
+       2. The rail policy drops the CAN half 60 s after the last request and
+          immediately when the phone disconnects, which is exactly the parked
+          state stage 1 has to listen in.
+       3. Body-bus traffic on this car is 125 kbit/s (docs/vehicle-detals.txt)
+          and this controller is initialised at 500.  That one is not a filter
+          setting, it is a different bus.
+
+     So setArmFrame/setCancelFrame/setIgnitionFrame are deliberately not called:
+     an unbound matcher is inert by construction rather than merely unlikely to
+     fire, which is the only safe state for a placeholder that erases bonds.
+  */
+
+  // Publish the boot state before anything can ask about it.  The mirror is
+  // already listen-only by construction; saying so explicitly means the one
+  // line that has to agree with the silicon is written next to the silicon
+  // being configured, rather than inferred from a default two files away.
+  bleAccess.reportBusMode((uint8_t)busMode.mode());
+  for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) ch[i].silent = busMode.listenOnly();
 
   outln();
   outln("OBD-II tester ready -- 500 kbit/s, 11-bit addressing");
   outf("BLE advertising as \"%s\" (Nordic UART service)\r\n", BLE_NAME);
+  outf("BLE bonds %u of %u, pairing %s\r\n",
+       bleAccess.bondCount(), bleAccess.maxBonds(),
+       bleAccess.pairingOpen() ? "open" : "closed");
   outf("CPU %u MHz\r\n", (unsigned)CPU_FREQ_MHZ());
   cmdHelp();
   outln();
-  cmdScan();
+
+  /*
+     No opening scan any more, and its absence is the feature.
+
+     A scan is a transmission, and this node boots passive -- so the line that
+     used to run here would now be refused every time, training whoever reads
+     the console to skip the one message that says the bus is protected.  A
+     tool that starts by talking to a car it has just been plugged into is
+     also the wrong default on its own merits.
+
+     `mode write` then `scan` is two words, and now means something.
+  */
+  cmdMode(NULL);
+  outln("`mode write` then `scan` to talk to the bus; `sniff on` to watch it");
 }
 
 // ---------------------------------------------------------------- loop
@@ -887,6 +1164,17 @@ void loop() {
     uint8_t  buf[8];
     if (CAN.readMsgBuf(&rxId, &len, buf) != CAN_OK) break;
     rxId &= 0x1FFFFFFF;
+
+    // Before the transport, because ch[i].feed() breaks out of the loop the
+    // moment a channel claims the frame, and both of these have to see every
+    // one.  Both are pure by contract -- no flash, no printing -- so they cost
+    // a few comparisons here rather than the 10-20 ms an NVS commit would cost,
+    // which at 500 kbit/s is 40-90 frames into a controller that buffers two.
+    // Built once and shared: two calls to canFrameOf would copy the payload
+    // twice for no reason, in the hottest loop in the sketch.
+    const CanFrame frame = canFrameOf(rxId, buf, len);
+    trigger.feed(frame);
+    sniffer.feed(frame);
 
     for (uint8_t i = 0; i < OBD_ECU_COUNT; i++) {
       if (ch[i].feed(CAN, rxId, buf, len)) break;
@@ -930,6 +1218,55 @@ void loop() {
   if (wasPressed(btn1)) toggleLamp(1);
 
   pollConsole();
+
+  /*
+     The cool half of the trigger.  Everything that writes flash or prints
+     happens here rather than in feed(), and bleAccess.poll() is where every
+     advertising and lockdown decision is made -- never in a BLE callback, where
+     the server's own connection counter is off by one in both directions and a
+     flash erase would stall the radio.
+  */
+  switch (trigger.poll()) {
+    case ResetTrigger<BleAccessNvs>::Armed:
+      outln("BLE reset ARMED -- it will run on the next ignition-on");
+      outln("  five lock presses with the ignition off cancels it");
+      bleAccess.setArmedFlag(true);
+      break;
+    case ResetTrigger<BleAccessNvs>::Cancelled:
+      outln("BLE reset cancelled -- bonds untouched");
+      bleAccess.setArmedFlag(false);
+      break;
+    case ResetTrigger<BleAccessNvs>::Reset:
+      outln("BLE reset EXECUTING -- erasing every bond");
+      bleAccess.eraseAllBonds("armed fob sequence, ignition on");
+      bleAccess.setArmedFlag(false);
+      break;
+    default:
+      break;
+  }
+
+  bleAccess.poll();
+
+  /*
+     A bus mode asked for over BLE, applied here.
+
+     BleAccess deliberately does not do this itself: the mode is an SPI
+     transaction against a controller this file owns, and running it on the BLE
+     task inside a GATT callback is the same mistake as committing NVS there.
+     The result goes back the way every other refusal does -- through the state
+     characteristic's result code -- because a write is ACKed before the
+     firmware has looked at it and no ATT error is reachable.
+  */
+  uint8_t wantMode;
+  if (bleAccess.takeBusModeRequest(wantMode)) {
+    const bool ok = applyBusMode(wantMode ? BusMode::Write : BusMode::ListenOnly);
+    bleAccess.setCommandResult(ok ? BLE_ACCESS_OK : BLE_ACCESS_ERR_MODE_REFUSED);
+  }
+
+  // After the console reader, so a `sniff off` typed this pass takes effect
+  // before another line goes out, and after bleAccess.poll() so a mode change
+  // cannot land between a frame and the line reporting it.
+  sniffer.poll(*io);
 
   if (monitorOn && !txn.active && (int32_t)(millis() - tNextPoll) >= 0) {
     tNextPoll = millis() + MONITOR_MS;

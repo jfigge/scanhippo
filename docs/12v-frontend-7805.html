@@ -1,0 +1,431 @@
+<title>The 35 Volt Ceiling</title>
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap");
+:root{
+  --ground:#EDF0EC; --surface:#FBFCFA; --surface-2:#E2E8E1;
+  --ink:#191F23; --ink-2:#3C474C; --muted:#5A686D;
+  --rule:#CBD3CC; --rule-strong:#A6B2A8;
+  --accent:#14684D; --alert:#9E3324; --alert-bg:#F3E3DF;
+  --accent-bg:#DEEBE4; --warn:#8F620B; --warn-bg:#F3EBDB;
+  --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --f-body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#111517; --surface:#181E20; --surface-2:#222A2C;
+    --ink:#E6EBE7; --ink-2:#C0CAC4; --muted:#8A9A93;
+    --rule:#2A3335; --rule-strong:#3E4A4C;
+    --accent:#4FBE93; --alert:#E97A64; --alert-bg:#2E1E1A;
+    --accent-bg:#12261F; --warn:#E0B24C; --warn-bg:#2A2415;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#111517; --surface:#181E20; --surface-2:#222A2C;
+  --ink:#E6EBE7; --ink-2:#C0CAC4; --muted:#8A9A93;
+  --rule:#2A3335; --rule-strong:#3E4A4C;
+  --accent:#4FBE93; --alert:#E97A64; --alert-bg:#2E1E1A;
+  --accent-bg:#12261F; --warn:#E0B24C; --warn-bg:#2A2415;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font-family:var(--f-body);font-size:17px;line-height:1.65;-webkit-font-smoothing:antialiased}
+.wrap{max-width:880px;margin:0 auto;padding:56px 28px 120px}
+.eyebrow{font-family:var(--f-mono);font-size:11.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+h1{font-family:var(--f-display);font-weight:700;font-size:40px;line-height:1.12;letter-spacing:-.02em;margin:0 0 18px;text-wrap:balance}
+.lede{font-size:18.5px;color:var(--ink-2);max-width:62ch;margin:0 0 8px}
+h2{font-family:var(--f-display);font-weight:600;font-size:23px;letter-spacing:-.01em;margin:56px 0 4px;text-wrap:balance;display:flex;align-items:baseline;gap:14px}
+h2 .num{font-family:var(--f-mono);font-size:12.5px;font-weight:600;color:var(--accent);letter-spacing:.06em;flex:none;padding-top:2px}
+h2 + .sub{color:var(--muted);font-size:15.5px;margin:0 0 20px 40px;max-width:62ch}
+h3{font-family:var(--f-display);font-weight:600;font-size:16.5px;margin:32px 0 10px}
+p{max-width:66ch;margin:0 0 16px}
+strong{font-weight:600}
+code{font-family:var(--f-mono);font-size:.88em;background:var(--surface-2);padding:1px 5px;border-radius:2px}
+hr{border:0;border-top:1px solid var(--rule);margin:48px 0}
+a{color:var(--accent)}
+.headline{background:var(--surface);border:1px solid var(--rule-strong);border-radius:4px;padding:26px 28px;margin:34px 0 8px}
+.headline h4{font-family:var(--f-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:500}
+.big{font-family:var(--f-display);font-size:34px;font-weight:700;letter-spacing:-.02em;margin:0 0 10px;color:var(--alert)}
+.headline p{font-size:15.5px;margin:0;color:var(--ink-2)}
+.tbl-wrap{overflow-x:auto;margin:24px 0;border:1px solid var(--rule);border-radius:3px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{font-family:var(--f-mono);font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);text-align:left;padding:11px 14px;border-bottom:1px solid var(--rule-strong);white-space:nowrap}
+td{padding:10px 14px;border-bottom:1px solid var(--rule);vertical-align:top;font-variant-numeric:tabular-nums}
+tbody tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);font-size:13.5px;white-space:nowrap}
+.over{color:var(--alert);font-weight:600}
+.ok{color:var(--accent);font-weight:600}
+.mid{color:var(--warn);font-weight:600}
+.note{background:var(--surface);border-left:3px solid var(--accent);border-radius:0 3px 3px 0;padding:18px 22px;margin:26px 0}
+.note.warn{border-left-color:var(--alert);background:var(--alert-bg)}
+.note.key{border-left-color:var(--warn);background:var(--warn-bg)}
+.note.good{border-left-color:var(--accent);background:var(--accent-bg)}
+.note h4{font-family:var(--f-mono);font-size:11px;letter-spacing:.13em;text-transform:uppercase;margin:0 0 9px;color:var(--accent);font-weight:600}
+.note.warn h4{color:var(--alert)}
+.note.key h4{color:var(--warn)}
+.note p{font-size:15.5px;line-height:1.6;margin:0 0 12px;max-width:64ch}
+.note p:last-child{margin-bottom:0}
+figure{margin:34px 0;padding:0}
+figure svg{display:block;width:100%;max-width:100%;height:auto;color:var(--ink-2)}
+.fig-frame{background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:20px 18px 10px;overflow-x:auto}
+figcaption{font-size:14px;color:var(--muted);margin-top:12px;max-width:66ch;line-height:1.55}
+figcaption b{color:var(--ink-2);font-weight:600}
+.calc{font-family:var(--f-mono);font-size:13.5px;line-height:1.85;background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:18px 20px;margin:22px 0;overflow-x:auto;white-space:pre;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.calc b{color:var(--ink);font-weight:600}
+.calc .r{color:var(--alert);font-weight:600}
+.calc .g{color:var(--accent);font-weight:600}
+ul,ol{max-width:66ch;padding-left:22px;margin:0 0 16px}
+li{margin-bottom:9px}
+.sch{stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sch-f{fill:currentColor;stroke:none}
+.sch-b{fill:var(--surface);stroke:currentColor;stroke-width:1.5}
+.ref{font-family:var(--f-mono);font-size:11px;font-weight:600;fill:var(--ink)}
+.val{font-family:var(--f-mono);font-size:10px;fill:var(--muted)}
+.net{font-family:var(--f-mono);font-size:10.5px;font-weight:600;fill:var(--accent)}
+.pin{font-family:var(--f-mono);font-size:9.5px;fill:var(--muted)}
+.blk{fill:var(--surface-2);stroke:var(--rule-strong);stroke-width:1.4}
+.blktx{font-family:var(--f-display);font-size:12px;font-weight:600;fill:var(--ink)}
+.blksub{font-family:var(--f-mono);font-size:9.5px;fill:var(--muted)}
+.rowlab{font-family:var(--f-mono);font-size:12px;fill:var(--ink-2)}
+.tot{font-family:var(--f-mono);font-size:12.5px;font-weight:600;fill:var(--accent)}
+.tot.over{fill:var(--alert)}
+.axis{font-family:var(--f-mono);font-size:10.5px;fill:var(--muted)}
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--rule);font-size:13.5px;color:var(--muted)}
+</style>
+
+<div class="wrap">
+<p class="eyebrow">scanhippo · hardware note · 31 Aug 2026</p>
+<h1>The 35 Volt Ceiling</h1>
+<p class="lede">A fuse, a series diode, a TVS clamp, a bulk cap and a 7805, in that order, feeding 5 V at 300 mA from a car's 12 V rail. The chain builds and works. What it cannot do is survive a load dump twice.</p>
+
+<div class="headline">
+  <h4>The number that decides the architecture</h4>
+  <p class="big">35 V vs 35 V</p>
+  <p>The 7805's absolute maximum input is 35 V. A load dump on a 12 V rail is conventionally specified at 35 V <em>after</em> the alternator's centralised suppression. The margin between the threat and the part's rating is zero, and no choice of clamp closes it — it can only be moved onto a component you are willing to lose.</p>
+</div>
+
+<h2><span class="num">01</span>What the chain has to survive</h2>
+<p class="sub">Six line conditions, from cold crank to load dump. Two of them the 7805 cannot ride out.</p>
+
+<p>The input is the A10 permanent-battery pin of the Subaru TEL-8 connector, specified at <strong>9–16 V</strong> in the service manual. Transients are outside that range and are the reason stages 1–4 exist at all. The load is the current prototype node — Nano, MCP2515, TJA1050 — all 5 V parts, drawing 300 mA with margin over the 64 mA the power budget measures today.</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Condition</th><th>Line</th><th>At U1 input</th><th>Duration</th><th>Outcome</th></tr></thead>
+<tbody>
+<tr><td>Parked, ignition off</td><td class="n">12.6 V</td><td class="n">12.35 V</td><td class="n">indefinite</td><td class="ok">Regulating, 2.27 W</td></tr>
+<tr><td>Engine running</td><td class="n">14.4 V</td><td class="n">14.15 V</td><td class="n">indefinite</td><td class="ok">Regulating, 2.82 W</td></tr>
+<tr><td>Top of connector spec</td><td class="n">16.0 V</td><td class="n">15.75 V</td><td class="n">indefinite</td><td class="mid">Regulating, 3.30 W — sets the heatsink</td></tr>
+<tr><td>Cold crank</td><td class="n">6.0 V</td><td class="n">5.75 V</td><td class="n">50–300 ms</td><td class="over">Dropout. Rail collapses</td></tr>
+<tr><td>Jump start</td><td class="n">24.0 V</td><td class="n">23.75 V</td><td class="n">60 s</td><td class="over">5.74 W → thermal shutdown</td></tr>
+<tr><td>Load dump, suppressed</td><td class="n">35.0 V</td><td class="n">32.7 V</td><td class="n">400 ms</td><td class="over">D2 fails at 16 ms, F1 clears</td></tr>
+<tr><td>Reverse polarity</td><td class="n">−12.6 V</td><td class="n">0 V</td><td class="n">indefinite</td><td class="ok">D1 blocks. No damage</td></tr>
+</tbody></table></div>
+
+<h2><span class="num">02</span>The chain</h2>
+<p class="sub">Five stages. Stage 3 is the one that decides whether this is a one-shot design.</p>
+
+<figure>
+<div class="fig-frame">
+<svg viewBox="0 0 900 200" role="img" aria-label="Block diagram of the five-stage chain from the 12 volt rail to a 5 volt 300 milliamp output, showing the voltage at each node">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<g class="sch" marker-end="url(#ar)">
+<line x1="4" y1="80" x2="34" y2="80"/><line x1="184" y1="80" x2="206" y2="80"/>
+<line x1="354" y1="80" x2="376" y2="80"/><line x1="524" y1="80" x2="546" y2="80"/>
+<line x1="694" y1="80" x2="716" y2="80"/><line x1="864" y1="80" x2="894" y2="80"/>
+</g>
+<g><rect class="blk" x="40" y="50" width="140" height="60" rx="3"/><rect class="blk" x="210" y="50" width="140" height="60" rx="3"/><rect class="blk" x="380" y="50" width="140" height="60" rx="3"/><rect class="blk" x="550" y="50" width="140" height="60" rx="3"/><rect class="blk" x="720" y="50" width="140" height="60" rx="3"/></g>
+<g class="blktx" text-anchor="middle">
+<text x="110" y="77">F1 · Fuse</text><text x="280" y="77">D1 · Diode</text><text x="450" y="77">D2 · TVS</text><text x="620" y="77">C1 · Bulk</text><text x="790" y="77">U1 · 7805</text>
+</g>
+<g class="blksub" text-anchor="middle">
+<text x="110" y="94">500 mA slow-blow</text><text x="280" y="94">reverse polarity</text><text x="450" y="94">sacrificial clamp</text><text x="620" y="94">220 µF / 63 V</text><text x="790" y="94">linear, 5 V</text>
+</g>
+<g class="axis" text-anchor="middle">
+<text x="19" y="70">12.6–16 V</text>
+<text x="195" y="70">305 mA</text><text x="365" y="70">−0.25 V</text><text x="535" y="70">≤32.7 V</text><text x="705" y="70">≥7.0 V</text><text x="879" y="70">5.0 V</text>
+</g>
+<g class="val" text-anchor="middle">
+<text x="110" y="134">1.64× margin</text><text x="110" y="148">clears in 3.3 ms</text>
+<text x="280" y="134">Vf 0.25 V</text><text x="280" y="148">carries D2 surge</text>
+<text x="450" y="134">15 J into a 0.6 J part</text><text x="450" y="148" fill="var(--alert)">dies at 16 ms</text>
+<text x="620" y="134">3.9 ms hold-up</text><text x="620" y="148">not crank ride-through</text>
+<text x="790" y="134">3.30 W at 16 V</text><text x="790" y="148" fill="var(--alert)">heatsink mandatory</text>
+</g>
+</svg>
+</div>
+<figcaption>The signal chain with the node condition between each stage. <b>The two red annotations are the design's real limits</b> — everything else in the chain meets its requirement with margin.</figcaption>
+</figure>
+
+<h2><span class="num">03</span>Stages 1–2: fuse and series diode</h2>
+<p class="sub">The uncontroversial half. The only real decision is which diode, and the jellybean is the wrong one.</p>
+
+<p>Steady input current is the load plus the regulator's own quiescent draw: <code>300 mA + 5 mA = 305 mA</code>. Against a 500 mA slow-blow that is <strong>1.64× margin</strong>, falling to 1.39× after derating for a 70 °C cabin and 1.31× at 85 °C. A slow-blow is required, not preferred — the bulk cap's inrush at plug-in would nuisance-trip a fast fuse.</p>
+
+<p>For D1 the obvious part is a 1N4007, and it costs more than it looks:</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Part</th><th>V<sub>f</sub> @ 310 mA</th><th>Dissipation</th><th>I<sub>FSM</sub></th><th>Verdict</th></tr></thead>
+<tbody>
+<tr><td>1N4007</td><td class="n">0.85 V</td><td class="n">0.259 W</td><td class="n">30 A</td><td class="over">Loses 0.60 V of dropout headroom; surge rating too low for D2's fault current</td></tr>
+<tr><td>SS36</td><td class="n">0.35 V</td><td class="n">0.107 W</td><td class="n">100 A</td><td class="mid">Fine. Higher reverse leakage than the PMEG</td></tr>
+<tr><td>PMEG6030EP</td><td class="n">0.25 V</td><td class="n">0.076 W</td><td class="n">100 A</td><td class="ok">Chosen</td></tr>
+</tbody></table></div>
+
+<p>The 0.60 V the Schottky saves is not cosmetic. It is 0.60 V of the gap between the sagging rail and the 7805's 7.0 V dropout floor, in the one condition — cranking — where the design is already losing.</p>
+
+<figure>
+<div class="fig-frame">
+<svg viewBox="0 0 640 150" role="img" aria-label="Schematic of the fuse and series Schottky diode between the connector and the protected node">
+<g class="sch">
+<rect x="30" y="42" width="34" height="66" class="sch-b"/>
+<rect x="38" y="54" width="8" height="8" class="sch-f"/><rect x="38" y="86" width="8" height="8" class="sch-f"/>
+<line x1="64" y1="58" x2="128" y2="58"/>
+<rect x="128" y="47" width="44" height="22" class="sch-b"/><line x1="128" y1="58" x2="172" y2="58"/>
+<line x1="172" y1="58" x2="238" y2="58"/>
+<path d="M238,47 L262,58 L238,69 Z" class="sch-f"/>
+<path d="M256,44 L262,44 L262,72 L268,72" fill="none"/>
+<line x1="262" y1="58" x2="330" y2="58"/>
+<line x1="64" y1="90" x2="64" y2="124"/><line x1="64" y1="124" x2="330" y2="124"/>
+<line x1="300" y1="124" x2="300" y2="138"/>
+<line x1="288" y1="138" x2="312" y2="138"/><line x1="292" y1="143" x2="308" y2="143"/><line x1="296" y1="148" x2="304" y2="148"/>
+</g>
+<g class="ref"><text x="150" y="38" text-anchor="middle">F1</text><text x="250" y="38" text-anchor="middle">D1</text><text x="47" y="34" text-anchor="middle">J1</text></g>
+<g class="val"><text x="150" y="86" text-anchor="middle">500 mA T</text><text x="250" y="86" text-anchor="middle">PMEG6030EP</text><text x="47" y="122" text-anchor="middle">A10 / A4</text></g>
+<g class="net"><text x="92" y="52">VBAT</text><text x="296" y="52">VPROT</text></g>
+<g class="val"><text x="350" y="50">305 mA steady, 1.64× fuse margin</text><text x="350" y="66">V<tspan dy="2" font-size="8">f</tspan><tspan dy="-2"> = 0.25 V → 0.076 W in D1</tspan></text><text x="350" y="82">Blocks −12.6 V reverse with 60 V V<tspan dy="2" font-size="8">R</tspan></text></g>
+</svg>
+</div>
+<figcaption>Stages 1–2. <b>D1 sits before D2, which is the correct order</b>: under reverse polarity the diode blocks and the TVS downstream never sees voltage, so no fuse is lost. The cost is that D1 must carry D2's full surge current in the forward direction.</figcaption>
+</figure>
+
+<h2><span class="num">04</span>Stage 3: the clamp, and why it is sacrificial</h2>
+<p class="sub">The stage the whole design turns on. The arithmetic here is the same arithmetic that section 03 of <em>The Microamp Floor</em> used to reject clamping altogether.</p>
+
+<p>An SMBJ26A is the right standoff voltage: <strong>V<sub>RWM</sub> = 26 V</strong> clears both the 16 V connector spec and a 24 V jump start without conducting, and its 1 µA leakage is invisible. Its dynamic resistance follows from the two published points:</p>
+
+<div class="calc">R<b>d</b> = (V<b>C</b> − V<b>BR,max</b>) / I<b>PP</b> = (42.1 − 31.9) / 14.3 = <b>0.713 Ω</b>
+
+Suppressed load dump: 35 V source, 400 ms, source impedance 0.5–4 Ω
+
+  R<b>s</b> = 4.0 Ω   I = 0.66 A   V<b>clamp</b> = <span class="g">32.4 V</span>   P =  21.3 W   E = <span class="r">  8.5 J</span>
+  R<b>s</b> = 2.0 Ω   I = 1.14 A   V<b>clamp</b> = <span class="g">32.7 V</span>   P =  37.4 W   E = <span class="r"> 15.0 J</span>
+  R<b>s</b> = 0.5 Ω   I = 2.56 A   V<b>clamp</b> = <span class="g">33.7 V</span>   P =  86.2 W   E = <span class="r"> 34.5 J</span>
+
+SMBJ series rating: 600 W at 10/1000 µs ≈ <b>0.6 J</b></div>
+
+<p>Two things fall out, and they point in opposite directions.</p>
+
+<p>The clamping voltage is <strong>good news</strong>: 32.4–33.7 V sits below the 7805's 35 V absolute maximum in every case. While the TVS is alive, it does exactly its job.</p>
+
+<p>The energy is <strong>fatal</strong>: 8.5 to 34.5 J into a part rated for 0.6 J, between 14× and 57× over. The clamp cannot survive the event it is clamping.</p>
+
+<figure>
+<div class="fig-frame">
+<svg viewBox="0 0 900 200" role="img" aria-label="Bar chart comparing the SMBJ26A's 0.6 joule rating against the 8.5 to 34.5 joules a suppressed load dump delivers">
+<g class="rowlab" text-anchor="end">
+<text x="150" y="45">SMBJ26A rating</text><text x="150" y="85">dump, 4 Ω</text><text x="150" y="125">dump, 2 Ω</text><text x="150" y="165">dump, 0.5 Ω</text>
+</g>
+<g>
+<rect x="170" y="28" width="11" height="24" fill="var(--accent)"/>
+<rect x="170" y="68" width="160" height="24" fill="var(--alert)"/>
+<rect x="170" y="108" width="283" height="24" fill="var(--alert)"/>
+<rect x="170" y="148" width="651" height="24" fill="var(--alert)"/>
+</g>
+<g class="tot"><text x="191" y="45" fill="var(--accent)">0.6 J</text></g>
+<g class="tot over"><text x="340" y="85">8.5 J — 14× over</text><text x="463" y="125">15.0 J — 25× over</text><text x="831" y="165" text-anchor="end" fill="var(--surface)">34.5 J — 57× over</text></g>
+<line x1="170" y1="186" x2="830" y2="186" stroke="var(--rule-strong)" stroke-width="1"/>
+<g class="axis" text-anchor="middle"><text x="170" y="199">0</text><text x="358" y="199">10 J</text><text x="547" y="199">20 J</text><text x="736" y="199">30 J</text></g>
+</svg>
+</div>
+<figcaption>The clamp against the event. <b>The green sliver is the part's entire rating</b>; the red bars are what a 400 ms suppressed load dump delivers into it. This is the same 50×-over result <em>The Microamp Floor</em> reached — the difference is that a 7805 has no 70 V rating to fall back on, so the clamp has to stay in the path anyway.</figcaption>
+</figure>
+
+<h3>What actually happens, in order</h3>
+<p>The failure is worth tracing because the sequence is benign, and that is the only thing that makes this chain shippable at all:</p>
+
+<div class="calc">t = 0 ms      dump begins. D2 breaks down, clamps at <span class="g">32.7 V</span>. U1 is inside its 35 V rating.
+t = 16 ms     D2 reaches its 0.6 J rating and fails — <b>short</b>, the usual TVS failure mode.
+t = 16 ms     line now sees 35 V / 2 Ω = <b>17.5 A</b> through the short.
+t = 19.3 ms   F1 opens (I²t ≈ 1.0 A²s at 17.5 A → 3.3 ms).
+              Rail dead. <span class="g">U1, C1, C2, C3 and the load are undamaged.</span></div>
+
+<div class="note key">
+<h4>Fail-safe, not fail-operational</h4>
+<p>The dongle survives a load dump as a <em>device</em> — nothing downstream of the fuse is harmed — but it stops working and needs F1 and D2 replaced by hand. If that is acceptable for a plug-in diagnostic tool that lives in a glovebox, this chain is fine. If it has to stay live through the event, stage 5 has to change; see section 08.</p>
+<p>One caveat on the timing: the 1.0 A²s figure for a 500 mA Nano2 slow-blow is nominal. Confirm it against the current Littelfuse datasheet before trusting the 3.3 ms.</p>
+</div>
+
+<h2><span class="num">05</span>Stage 4: the bulk capacitor</h2>
+<p class="sub">Sized for what it can actually do, which is not the thing you would want it to do.</p>
+
+<p>Because D1 blocks backfeed, C1 holds the regulator input up while the line sags. The hold-up time is straightforward, from 12.35 V down to the 7.0 V dropout floor at 305 mA:</p>
+
+<div class="calc">t = C · ΔV / I,  ΔV = 12.35 − 7.0 = 5.35 V,  I = 305 mA
+
+   100 µF →   1.75 ms          470 µF →   8.24 ms
+   220 µF →   <b>3.86 ms</b>          1000 µF →  17.54 ms
+
+Cold crank sag lasts <span class="r">50–300 ms</span>.</div>
+
+<p>Even 1000 µF covers a twentieth of the shortest crank. <strong>The bulk cap cannot buy crank ride-through and should not be sized as though it might.</strong> Its real job is decoupling the harness inductance and holding the input up through fast line dips, and 220 µF is ample for that. The 63 V rating is set by the 35 V dump — a 50 V part would sit at 70 % of rating during the event, and 63 V leaves a comfortable margin at trivial cost in size.</p>
+
+<div class="note">
+<h4>Cold-temperature ESR</h4>
+<p>A standard aluminium electrolytic loses most of its capacitance and multiplies its ESR at −40 °C, which is exactly when a car is hardest to crank. If this board is expected to work through a northern winter, specify a 105 °C long-life or polymer-hybrid part rather than a general-purpose one.</p>
+</div>
+
+<h2><span class="num">06</span>Stage 5: the regulator</h2>
+<p class="sub">Where the 7 V drop goes. It goes into heat, and there is more of it than a TO-220 can shed on its own.</p>
+
+<div class="calc">P = (V<b>in</b> − 5.0) × I<b>out</b> + V<b>in</b> × I<b>q</b>        I<b>out</b> = 300 mA, I<b>q</b> = 5 mA
+
+  12.6 V line → 12.35 V at U1 → <b>2.27 W</b>
+  14.4 V line → 14.15 V at U1 → <b>2.82 W</b>
+  16.0 V line → 15.75 V at U1 → <span class="r">3.30 W</span>  ← worst continuous, sets the heatsink
+  24.0 V line → 23.75 V at U1 → <span class="r">5.74 W</span>  ← jump start</div>
+
+<p>Against T<sub>j(max)</sub> = 125 °C, the 3.30 W figure sets the thermal requirement:</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Ambient</th><th>Allowed rise</th><th>Required θ<sub>JA</sub></th><th>Heatsink θ<sub>SA</sub></th><th>Practical</th></tr></thead>
+<tbody>
+<tr><td class="n">25 °C</td><td class="n">100 °C</td><td class="n">30.3 °C/W</td><td class="n">23.8 °C/W</td><td class="ok">Small clip-on</td></tr>
+<tr><td class="n">70 °C</td><td class="n">55 °C</td><td class="n">16.6 °C/W</td><td class="n">10.1 °C/W</td><td class="mid">Real extruded heatsink, ~25 mm</td></tr>
+<tr><td class="n">85 °C</td><td class="n">40 °C</td><td class="n">12.1 °C/W</td><td class="n">5.6 °C/W</td><td class="over">Large. Reconsider the topology</td></tr>
+</tbody></table></div>
+
+<div class="note warn">
+<h4>A bare TO-220 is not an option</h4>
+<p>With no heatsink, θ<sub>JA</sub> ≈ 62 °C/W: 3.30 W gives a <strong>205 °C rise</strong>, putting the junction at 230 °C in a 25 °C room. The part's thermal shutdown at ~150 °C means it protects itself rather than failing, but the 5 V rail will cycle on and off under load. <strong>The heatsink is a functional requirement, not a reliability margin.</strong></p>
+<p>The same applies during a jump start: 5.74 W with a 10 °C/W heatsink is a 95 °C rise, which trips thermal shutdown. The rail drops out for the duration of the jump and recovers afterwards.</p>
+</div>
+
+<p>The two capacitors around U1 follow the datasheet. C2 at 0.33 µF is the specified minimum for an input more than a few centimetres from the bulk filter; its 100 V rating is set by the clamped rail, not the 16 V line. C3 at 10 µF is above the datasheet's 0.1 µF minimum — the 7805 is unconditionally stable and does not care, but the extra capacitance measurably improves the load-step response when the BLE radio keys up.</p>
+
+<h2><span class="num">07</span>The whole chain</h2>
+<p class="sub">The schematic as generated. This is the drawing the KiCad file reproduces.</p>
+
+<figure>
+<div class="fig-frame">
+<svg viewBox="0 0 900 260" role="img" aria-label="Full schematic: connector, 500 milliamp fuse, Schottky diode, TVS clamp to ground, bulk capacitor, 7805 regulator with input and output capacitors, and output connector">
+<g class="sch">
+<rect x="30" y="82" width="34" height="76" class="sch-b"/>
+<rect x="38" y="96" width="8" height="8" class="sch-f"/><rect x="38" y="136" width="8" height="8" class="sch-f"/>
+<line x1="64" y1="100" x2="112" y2="100"/>
+<rect x="112" y="89" width="44" height="22" class="sch-b"/><line x1="112" y1="100" x2="156" y2="100"/>
+<line x1="156" y1="100" x2="207" y2="100"/>
+<path d="M207,89 L227,100 L207,111 Z" class="sch-f"/>
+<path d="M221,86 L227,86 L227,114 L233,114" fill="none"/>
+<line x1="227" y1="100" x2="390" y2="100"/>
+<line x1="300" y1="100" x2="300" y2="124"/>
+<path d="M289,142 L311,142 L300,124 Z" class="sch-f"/>
+<path d="M282,118 L288,124 L312,124 L318,130" fill="none"/>
+<line x1="300" y1="142" x2="300" y2="205"/>
+<line x1="390" y1="100" x2="390" y2="126"/>
+<line x1="376" y1="126" x2="404" y2="126"/>
+<path d="M376,136 Q390,145 404,136" fill="none"/>
+<line x1="390" y1="140" x2="390" y2="205"/>
+<line x1="371" y1="114" x2="381" y2="114"/><line x1="376" y1="109" x2="376" y2="119"/>
+<line x1="390" y1="100" x2="480" y2="100"/>
+<line x1="480" y1="100" x2="480" y2="126"/>
+<line x1="466" y1="126" x2="494" y2="126"/><line x1="466" y1="136" x2="494" y2="136"/>
+<line x1="480" y1="136" x2="480" y2="205"/>
+<line x1="480" y1="100" x2="560" y2="100"/>
+<rect x="560" y="76" width="100" height="48" class="sch-b"/>
+<line x1="610" y1="124" x2="610" y2="205"/>
+<line x1="660" y1="100" x2="742" y2="100"/>
+<line x1="742" y1="100" x2="742" y2="126"/>
+<line x1="728" y1="126" x2="756" y2="126"/><line x1="728" y1="136" x2="756" y2="136"/>
+<line x1="742" y1="136" x2="742" y2="205"/>
+<line x1="742" y1="100" x2="826" y2="100"/>
+<rect x="826" y="82" width="34" height="76" class="sch-b"/>
+<rect x="844" y="96" width="8" height="8" class="sch-f"/><rect x="844" y="136" width="8" height="8" class="sch-f"/>
+<line x1="64" y1="140" x2="64" y2="205"/><line x1="826" y1="140" x2="826" y2="205"/>
+<line x1="64" y1="205" x2="826" y2="205"/>
+<line x1="610" y1="205" x2="610" y2="222"/>
+<line x1="596" y1="222" x2="624" y2="222"/><line x1="601" y1="228" x2="619" y2="228"/><line x1="606" y1="234" x2="614" y2="234"/>
+</g>
+<g class="sch-f">
+<circle cx="300" cy="100" r="3.5"/><circle cx="390" cy="100" r="3.5"/><circle cx="480" cy="100" r="3.5"/><circle cx="742" cy="100" r="3.5"/>
+<circle cx="300" cy="205" r="3.5"/><circle cx="390" cy="205" r="3.5"/><circle cx="480" cy="205" r="3.5"/><circle cx="610" cy="205" r="3.5"/><circle cx="742" cy="205" r="3.5"/>
+</g>
+<g class="ref" text-anchor="middle">
+<text x="47" y="74">J1</text><text x="134" y="80">F1</text><text x="217" y="80">D1</text><text x="330" y="128">D2</text>
+<text x="422" y="122">C1</text><text x="510" y="122">C2</text><text x="610" y="68">U1</text><text x="772" y="122">C3</text><text x="843" y="74">J2</text>
+</g>
+<g class="val" text-anchor="middle">
+<text x="47" y="174">OBD A10 / A4</text><text x="134" y="128">500 mA T</text><text x="217" y="128">PMEG6030EP</text>
+<text x="843" y="174">+5 V / 300 mA</text>
+</g>
+<g class="val">
+<text x="318" y="142">SMBJ26A</text><text x="410" y="136">220 µF 63 V</text><text x="498" y="136">0.33 µF 100 V</text><text x="760" y="136">10 µF 25 V</text>
+</g>
+<g class="blktx"><text x="610" y="104" text-anchor="middle">L7805CV</text></g>
+<g class="pin"><text x="566" y="96">IN</text><text x="654" y="96" text-anchor="end">OUT</text><text x="618" y="152">GND</text></g>
+<g class="net"><text x="76" y="92">VBAT</text><text x="240" y="92">VPROT</text><text x="496" y="92">VREG_IN</text><text x="756" y="92">+5V</text></g>
+</svg>
+</div>
+<figcaption>The chain as specified, in the order requested. <b>The TVS is downstream of the series diode</b>, which protects it under reverse polarity at the cost of routing its surge current through D1. Every pin position in the KiCad file was verified to land on a wire on the 1.27 mm grid.</figcaption>
+</figure>
+
+<h2><span class="num">08</span>Bill of materials</h2>
+<p class="sub">Nine lines. Two of them carry a caveat you should read before ordering.</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Ref</th><th>Value</th><th>Manufacturer part</th><th>Package</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td class="n">J1</td><td class="n">2-pin</td><td class="n">JST B2B-XH-A</td><td class="n">XH 2.5 mm</td><td>Vehicle 12 V permanent line (A10) and chassis ground (A4)</td></tr>
+<tr><td class="n">F1</td><td class="n">500 mA</td><td class="n">Littelfuse 0453.500MR</td><td class="n">Nano2 SMF</td><td>Slow-blow. Confirm the I²t figure and the ordering suffix against the current datasheet</td></tr>
+<tr><td class="n">D1</td><td class="n">3 A / 60 V</td><td class="n">Nexperia PMEG6030EP</td><td class="n">SOD-128</td><td>Trench Schottky. V<sub>f</sub> 0.25 V at 310 mA; I<sub>FSM</sub> 100 A carries D2's fault current</td></tr>
+<tr><td class="n">D2</td><td class="n">26 V</td><td class="n">Littelfuse SMBJ26A</td><td class="n">DO-214AA</td><td><span class="over">Sacrificial.</span> Clamps to 32.7 V but absorbs 15 J against a 0.6 J rating</td></tr>
+<tr><td class="n">C1</td><td class="n">220 µF / 63 V</td><td class="n">Nichicon UCY2J221MHD</td><td class="n">8 × 10.5 mm</td><td>Bulk. Prefer a 105 °C long-life or polymer hybrid for cold-weather ESR</td></tr>
+<tr><td class="n">C2</td><td class="n">0.33 µF / 100 V</td><td class="n">Kemet C1206C334K1RAC</td><td class="n">1206 X7R</td><td>7805 input cap, datasheet minimum. 100 V set by the clamped rail</td></tr>
+<tr><td class="n">U1</td><td class="n">5 V / 1 A</td><td class="n">ST L7805CV</td><td class="n">TO-220</td><td><span class="over">Requires a heatsink</span> ≤ 10 °C/W at 70 °C ambient. See section 06</td></tr>
+<tr><td class="n">C3</td><td class="n">10 µF / 25 V</td><td class="n">Murata GRM31CR61E106KA12</td><td class="n">1206 X7R</td><td>Output. Above the datasheet minimum, for BLE load steps</td></tr>
+<tr><td class="n">HS1</td><td class="n">≤10 °C/W</td><td class="n">Aavid 574502B03300G</td><td class="n">TO-220 clip</td><td>Not optional. Sized in section 06 against 3.30 W at 70 °C</td></tr>
+</tbody></table></div>
+
+<h2><span class="num">09</span>Where this is weak, and what to do instead</h2>
+<p class="sub">Built as specified. Here is the honest account of what it costs.</p>
+
+<p>Three weaknesses, in descending order of how much they should bother you.</p>
+
+<h3>1. A load dump is a repair, not an event</h3>
+<p>Covered in section 04. The chain protects everything downstream, but D2 and F1 are consumed. <strong>The drop-in fix is the regulator, not the clamp</strong> — no SMB or SMC part survives 15 J, so the only way out is a regulator that does not need protecting at 35 V:</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Part</th><th>V<sub>in</sub> continuous</th><th>V<sub>in</sub> transient</th><th>Dropout</th><th>Change required</th></tr></thead>
+<tbody>
+<tr><td>L7805CV</td><td class="n">35 V abs max</td><td class="n">35 V abs max</td><td class="n">2.0 V</td><td>—</td></tr>
+<tr><td><strong>LM2940CT-5.0</strong></td><td class="n">26 V</td><td class="n">60 V</td><td class="n">0.5 V</td><td class="ok">Same TO-220 pinout. Only C3 changes — 22 µF with controlled ESR</td></tr>
+</tbody></table></div>
+
+<p>The LM2940 is pin-for-pin identical: IN, GND, OUT in the same order in the same package. It rides a 35 V dump with 25 V to spare, tolerates a 24 V jump start continuously, and its 0.5 V dropout claws back 1.5 V of crank margin. With it in place, D2 stops being sacrificial and reverts to what a TVS should be — a part that handles fast pulses and ignores load dump, exactly the architecture <em>The Microamp Floor</em> argued for.</p>
+
+<h3>2. Cranking drops the rail regardless</h3>
+<p>At a 6.0 V line the regulator input is 5.75 V, below the 7.0 V it needs. Section 05 shows the bulk cap cannot cover a 50–300 ms sag at any practical value. The LM2940 improves this — 5.5 V dropout floor instead of 7.0 V — but does not eliminate it. <strong>Genuine crank ride-through needs a boost or SEPIC front end</strong>, which is a different design, not a component swap. If the tool only needs to work with the engine already running, this is a non-issue and should be recorded as an accepted limitation rather than engineered around.</p>
+
+<h3>3. 3.30 W is a lot of heat for a glovebox dongle</h3>
+<p>The heatsink in the BOM is ~25 mm of extruded aluminium. If that does not fit the enclosure, the linear topology is the thing to give up: a synchronous buck at 90 % efficiency turns 3.30 W of waste heat into roughly 0.17 W. The project has already chosen one — the <strong>LMR36506R3RPER</strong> from <em>The Microamp Floor</em> — and a 5 V variant of the same family would drop into this chain with an inductor and a feedback pair.</p>
+
+<h2><span class="num">10</span>How this differs from <em>The Microamp Floor</em></h2>
+<p class="sub">Both documents describe a 12 V front end for this project. They disagree, and the disagreement is deliberate.</p>
+
+<div class="tbl-wrap"><table>
+<thead><tr><th>Decision</th><th>This note</th><th>The Microamp Floor</th><th>Why they differ</th></tr></thead>
+<tbody>
+<tr><td>Output rail</td><td class="n">5 V</td><td class="n">3.3 V</td><td>Nano + MCP2515 + TJA1050 are 5 V parts; the ESP32-S3 + SN65HVD230 node is 3.3 V</td></tr>
+<tr><td>Reverse polarity</td><td class="n">Series Schottky</td><td class="n">P-channel MOSFET</td><td>The FET has no forward drop — it matters at 3.3 V, less at 5 V with a heatsink already present</td></tr>
+<tr><td>Load dump</td><td class="n">Clamp, sacrificially</td><td class="n">Ignore it</td><td>The LMR36506's 70 V rating lets it ride out what a 7805's 35 V rating cannot</td></tr>
+<tr><td>Parked current</td><td class="n">~5 mA</td><td class="n">0.65 µA</td><td class="over">The 7805's quiescent draw alone is 7,700× the other design's floor</td></tr>
+</tbody></table></div>
+
+<div class="note warn">
+<h4>These are not interchangeable</h4>
+<p>If this supply is left connected to A10 with the car parked, its 5 mA quiescent draw is <strong>the whole parking argument gone</strong> — roughly 4 Ah a month, enough to matter to a battery over a long layup. This chain belongs on a switched line, on a tool that is unplugged between sessions, or behind the same ignition-controlled enable that the other design uses. It should not simply replace that design on the permanent battery line.</p>
+</div>
+
+<hr>
+<footer>
+<p>Generated for scanhippo, 31 Aug 2026. KiCad 9 source at <code>docs/kicad/12v-frontend/</code>. Arithmetic in this note is computed, not estimated; the fuse I²t figure and all datasheet limits should be confirmed against current revisions before committing to a board.</p>
+</footer>
+</div>
