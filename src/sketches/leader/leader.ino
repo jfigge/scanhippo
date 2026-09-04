@@ -135,7 +135,7 @@ const int8_t  CAN_S_PIN     = D11;   // TJA1051 S    -> GPIO 38, HIGH = silent
 const uint8_t BTN_ECU0_PIN  = D3;
 const uint8_t BTN_ECU1_PIN  = D4;
 const uint8_t LED_OK_PIN    = D5;    // green -- something was acknowledged
-const uint8_t LED_ERR_PIN   = D6;    // red   -- a fault, latched until cleared
+const uint8_t LED_ERR_PIN   = D6;    // red   -- a fault, dark 5 s after the last one
 /*
    Accessory sense, ACTIVE LOW -- and an int8_t with -1 meaning "not fitted",
    the same shape and for the same reason as BOND_RESET_PIN below.
@@ -196,6 +196,7 @@ const int8_t  BOND_RESET_PIN = D7;
 
 const unsigned long DEBOUNCE_MS = 30;
 const uint32_t      MONITOR_MS  = 500;      // between polls in monitor mode
+const uint32_t      LED_ERR_MS  = 5000;     // red goes dark this long after a fault
 
 const char BLE_NAME[] = "scanhippo";
 
@@ -506,14 +507,23 @@ uint32_t canLastUsed = 0;
 
    ledOkUntil is a deadline rather than a delay: the green pulse has to not
    block, because the loop it lives in is servicing a 500 kbit/s bus.
-   ledErrLatched stays set until `clear` or a reboot -- a fault light that
-   clears itself is a fault light nobody sees.
+   ledErrUntil is the same idiom, five seconds wide.
+
+   The red light used to latch until `clear`, on the argument that a fault
+   light which clears itself is a fault light nobody sees.  What answers that
+   now is the split between the light and the record: ledErrUntil is the light
+   and it is transient, ledErrWhy/Count/At are the record and they are not.
+   Miss the light and `can` still tells you what happened, how many times and
+   how long ago -- which is more than the latch ever said.
 */
 bool     parked        = false;
 uint32_t accChangedAt  = 0;
 bool     accLastRead   = false;       // true = live
 uint32_t ledOkUntil    = 0;
-bool     ledErrLatched = false;
+uint32_t ledErrUntil   = 0;           // 0 = dark; a deadline while lit
+const char *ledErrWhy  = nullptr;     // the last fault, kept after the light goes out
+uint32_t ledErrCount   = 0;           // how many since the last `can clear`
+uint32_t ledErrAt      = 0;           // when the last one fired
 uint32_t sleeps        = 0;
 
 char    line[64];
@@ -749,18 +759,26 @@ static void ledOk() {
 }
 
 /*
-   Red, latched.
+   Red, on a deadline -- and a record that outlives it.
 
-   A fault light that clears itself is a fault light nobody sees: the bus-off
-   that mattered happened while you were looking at the followers.  It stays on
-   until `clear` or a reboot, and `can` on the console says what set it.
+   Five seconds after the last fault the light goes out.  What it does not take
+   with it is what caused it: ledErrWhy/Count/At survive until `can clear`, so
+   the bus-off that happened while you were looking at the followers is still
+   there to be read.  That is the half of the old latch worth keeping.
+
+   Every call re-lights and re-prints.  There is deliberately no "only if it
+   was dark" guard -- that guard is what used to make a second fault invisible,
+   and on a bus that stays bad the deadline keeps being pushed out, which is
+   exactly right: the light means "a fault within the last five seconds".
 */
 static void ledErr(const char *why) {
-  if (!ledErrLatched) {
-    ledErrLatched = true;
-    digitalWrite(LED_ERR_PIN, HIGH);
-    outf("  fault: %s\r\n", why);
-  }
+  digitalWrite(LED_ERR_PIN, HIGH);
+  ledErrAt    = millis();
+  ledErrUntil = ledErrAt + LED_ERR_MS;
+  if (!ledErrUntil) ledErrUntil = 1;      // 0 is the "dark" sentinel
+  ledErrWhy   = why;
+  ledErrCount++;
+  outf("  fault: %s\r\n", why);
 }
 
 static void ledService() {
@@ -768,15 +786,26 @@ static void ledService() {
     digitalWrite(LED_OK_PIN, LOW);
     ledOkUntil = 0;
   }
+  if (ledErrUntil && (int32_t)(millis() - ledErrUntil) >= 0) {
+    digitalWrite(LED_ERR_PIN, LOW);
+    ledErrUntil = 0;
+  }
 }
 
 // Both dark.  Called before sleeping: at 2-5 mA each these cost an order of
 // magnitude more than the sleeping CPU, so leaving one lit would make the
 // whole exercise pointless.
+//
+// Both deadlines are disarmed with the pins, so the state and the hardware
+// agree.  Under the old latch they did not: this darkened the pin and left the
+// flag set, and the guard in ledErr() then refused to light it again for the
+// rest of the power cycle -- a node that parked once could not show a fault.
+// The record is untouched on purpose; a park is not an acknowledgement.
 static void ledsOff() {
   digitalWrite(LED_OK_PIN, LOW);
   digitalWrite(LED_ERR_PIN, LOW);
-  ledOkUntil = 0;
+  ledOkUntil  = 0;
+  ledErrUntil = 0;
 }
 
 /*
@@ -1014,9 +1043,11 @@ static void cmdLampState() {
 */
 static void cmdCan(const char *arg) {
   if (arg && !strcmp(arg, "clear")) {
-    ledErrLatched = false;
+    ledErrUntil = 0;
+    ledErrWhy   = nullptr;
+    ledErrCount = 0;
     digitalWrite(LED_ERR_PIN, LOW);
-    outln("fault light cleared");
+    outln("fault record cleared");
   }
 
   outf("CAN %s\r\n", CAN.installed() ? "installed" : "NOT INSTALLED");
@@ -1041,7 +1072,15 @@ static void cmdCan(const char *arg) {
          (unsigned long)st.tx_error_counter, (unsigned long)st.rx_error_counter,
          (unsigned long)st.tx_failed_count,  (unsigned long)st.rx_missed_count);
   }
-  outf("  fault light   %s\r\n", ledErrLatched ? "LATCHED -- `can clear` to reset" : "clear");
+  if (!ledErrWhy) {
+    outln("  fault light   clear");
+  } else {
+    outf("  fault light   %s -- last: %s\r\n",
+         ledErrUntil ? "LIT" : "dark", ledErrWhy);
+    outf("                %lu occurrence(s), %lu s ago -- `can clear` to reset\r\n",
+         (unsigned long)ledErrCount,
+         (unsigned long)((millis() - ledErrAt) / 1000));
+  }
   outf("  idle          %lu s since the last request\r\n",
        (unsigned long)((millis() - canLastUsed) / 1000));
 }
@@ -1303,7 +1342,7 @@ static void cmdHelp() {
   outln("  power         report the power configuration");
   outln("  power <mhz>   set the CPU clock: 80, 160 or 240");
   outln("  can           controller state, resolved GPIOs, error counters");
-  outln("  can clear     clear the latched red fault light");
+  outln("  can clear     clear the fault record and the red light");
   outln("  park          accessory line, car-off/parked state, and sleep");
   outln("  bonds         BLE bonding, pairing, lockdown and console ownership");
   outln("  bonds forget <n>  drop one bonded phone by index");

@@ -496,6 +496,85 @@ int main() {
   g_accPin = LOW;
   runFor(200);
 
+  /*
+     The red fault light is a deadline, not a latch.
+
+     It used to stay on until `can clear` or a reboot, on the argument that a
+     light which clears itself is a light nobody sees.  What replaced it splits
+     the two halves: the light is transient, the record is not, so missing the
+     light costs you nothing that `can` cannot still tell you.
+
+     Two things this pins that the latch got wrong.  A second fault used to be
+     a complete no-op -- the guard was `if (!ledErrLatched)`, so nothing lit,
+     nothing counted and nothing printed.  Run this suite against the latching
+     version and "an ECU refused a request" never appears in the log at all,
+     because a listen-only transmit had already claimed the light hundreds of
+     rounds earlier.  And ledsOff(), which runs before every park, darkened the
+     pin while leaving the flag set -- so a node that had parked once could not
+     show a fault again for the rest of the power cycle.
+
+     Driven directly rather than through run(): a timeout assertion wants the
+     clock moved by a known amount, and a round is worth more than a
+     millisecond because the sketches call delay() as well.
+  */
+  printf("\nthe fault light clears itself, the fault record does not\n");
+
+  command("can clear");
+  okLog("fault record cleared", "`can clear` wipes the record");
+  ok(leader::ledErrWhy == nullptr, "and leaves nothing to report");
+
+  g_log.clear();
+  leader::ledErr("a test fault");
+  ok(leader::ledErrUntil != 0, "a fault lights the red LED");
+  ok(leader::ledErrCount == 1, "and counts it");
+  okLog("fault: a test fault", "and says what it was");
+
+  advance_ms(leader::LED_ERR_MS - 1);
+  leader::ledService();
+  ok(leader::ledErrUntil != 0, "a millisecond short of five seconds it is still lit");
+
+  advance_ms(2);
+  leader::ledService();
+  ok(leader::ledErrUntil == 0, "five seconds after the fault it goes dark by itself");
+  ok(leader::ledErrWhy != nullptr, "but the record outlives the light");
+
+  g_log.clear();
+  leader::ledErr("a second fault");
+  ok(leader::ledErrUntil != 0, "a later fault lights it again -- the latch never could");
+  ok(leader::ledErrCount == 2, "and the count accumulates across both");
+  okLog("fault: a second fault", "and every occurrence prints, not only the first");
+
+  /*
+     A condition that keeps firing -- bus-off re-alerts on every loop pass --
+     must hold the light on rather than let it blink at 5 s intervals.  The
+     deadline being pushed out is what makes the light mean "a fault within the
+     last five seconds" rather than "a fault five seconds ago".
+  */
+  const uint32_t firstDeadline = leader::ledErrUntil;
+  advance_ms(1000);
+  leader::ledErr("a second fault");
+  ok(leader::ledErrUntil > firstDeadline, "a repeat pushes the deadline out");
+  leader::ledService();
+  ok(leader::ledErrUntil != 0, "so a bus that stays bad keeps the light on");
+
+  leader::ledsOff();
+  ok(leader::ledErrUntil == 0, "sleeping darkens the light");
+  ok(leader::ledErrWhy != nullptr, "without acknowledging the fault -- a park is not an answer");
+  leader::ledErr("a fault after waking");
+  ok(leader::ledErrUntil != 0,
+     "and a fault after waking lights it, which under the latch it never did");
+
+  advance_ms(leader::LED_ERR_MS + 1);
+  leader::ledService();
+  command("can");
+  okLog("dark -- last: a fault after waking",
+        "`can` reports the last fault once the light has gone out");
+  okLog("occurrence(s)", "and how many there have been");
+
+  command("can clear");
+  command("can");
+  okLog("fault light   clear", "and `can clear` puts it back to nothing to report");
+
   printf("\n%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

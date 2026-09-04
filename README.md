@@ -182,7 +182,7 @@ this table.
 | D3 | 6 | Button — toggle ECU 0's lamp (follower1, 0x7E0/0x7E8) |
 | D4 | 7 | Button — toggle ECU 1's lamp (follower2, 0x7E1/0x7E9) |
 | D5 | 8 | LED green — something was acknowledged |
-| D6 | 9 | LED red — a fault, latched until `can clear` |
+| D6 | 9 | LED red — a fault; dark 5 s later, the record kept until `can clear` |
 | D7 | 10 | BLE bond-reset jumper, held 3 s |
 | D8 | 17 | Accessory sense, **active low** — A20 on the car connector |
 | D9 | 18 | TJA1051 RXD |
