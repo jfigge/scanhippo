@@ -34,12 +34,28 @@
    is the one that pays for itself between BLE connection events; deep sleep
    is for the ignition-off case where nothing is expected to answer at all.
 
-   The deep-sleep figure above is the SoC alone.  Do not expect to measure
-   7 uA at the Nano ESP32's supply pins: the carrier board's regulator, USB
-   bridge and indicator LEDs are all still drawing, and on a board designed
-   for convenience rather than power they will dominate the SoC by orders of
-   magnitude.  This sketch is here to prove the firmware transitions, not to
-   hit a current target on a devboard that cannot reach one.
+   The deep-sleep figure above is the SoC alone, and on a stock board you will
+   not measure anything close to it: the carrier's DC-DC, USB bridge and
+   indicator LEDs all keep drawing, and on a board designed for convenience
+   rather than power they dominate the SoC by orders of magnitude.
+
+   THE ASSEMBLED LEADER IS NO LONGER STOCK.  Its 3V3 solder jumper -- on the
+   underside, between the on-board step-down converter and the 3V3 rail -- has
+   been cut, and the board is fed regulated 3.3 V on the 3V3 pin from the
+   supply in docs/can-monitor-power-schematics.md.  That was necessary rather
+   than optional: that supply outputs 3.3 V, VIN wants 6-21 V, and driving 3V3
+   while the on-board converter is still connected means back-feeding the
+   output of an active buck.
+
+   So the converter is out of the path and its quiescent current with it.  What
+   is left on the board has not been measured, and is worth measuring before it
+   is assumed away -- the power LED in particular, if it sits on the 3V3 rail
+   rather than upstream of the jumper.  Measure in the 3.3 V lead; there is no
+   longer a 5 V one.
+
+   This sketch is still here to prove the firmware transitions, not to hit a
+   current target -- but on the modified board the target is now reachable
+   enough to be worth aiming at.
 
    Pin numbers, again
    ------------------

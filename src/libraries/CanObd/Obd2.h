@@ -75,6 +75,13 @@
 // an acknowledgement -- request 08 01 <state>, response 48 01 <state>.
 #define OBD_TID_INDICATOR_LAMP 0x01
 
+// 0x02 starts and stops the bench vehicle simulator's traffic generator --
+// request 08 02 <0|1>, response 48 02 <0|1>.  Only follower1 carries the
+// generator; every other node answers this the way it answers any subfunction
+// it does not implement, which is what makes "nothing happened" distinguishable
+// from "that node cannot do it".
+#define OBD_TID_SIM_TRAFFIC 0x02
+
 // ---------------------------------------------------------------- DTC codec
 
 /*

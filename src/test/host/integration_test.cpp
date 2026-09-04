@@ -14,6 +14,9 @@
 #include <Arduino.h>
 #include <mcp_can.h>
 #include <SPI.h>
+#include <driver/twai.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
 #include <cstdio>
 #include <string>
 
@@ -26,10 +29,36 @@ Bus         g_defaultBus;
 SPIClass    SPI;
 MCP_CAN    *g_activeCan = nullptr;
 
-// The INT pin answers for whichever node is currently executing; buttons read
-// as released.
+/*
+   The leader is no longer an MCP_CAN.  It drives the ESP32's own TWAI
+   peripheral, which is a singleton because the silicon is -- one controller
+   per chip, no handle to pass around.  Both followers are still SPI parts, and
+   all three share one simulated wire: that is what shim/bus.h exists for, and
+   getting it wrong would leave every node alone on its own bus with each
+   "the reply came back" check failing for a reason that looks like a
+   transport bug.
+*/
+TwaiMock  g_twai;
+GpioMock  g_gpio;
+SleepMock g_sleep;
+
+/*
+   The followers' INT pin answers for whichever node is currently executing.
+   The leader has no INT pin any more -- TWAI reports an empty queue directly
+   -- so pin 2 is now purely a follower concern.
+
+   The accessory line (D8) is held LOW -- live -- for the body of this suite.
+   That is not a convenience: the sense circuit inverts, so LOW is "the car has
+   power", and a leader that parks cannot answer anything.  Left HIGH, the node
+   correctly puts itself to sleep one second in and every transport assertion
+   below fails as a timeout, which is a real behaviour and a terrible way to
+   discover it.  The parking cases drive it deliberately, at the end.
+*/
+int g_accPin = LOW;
+
 int digitalRead(uint8_t pin) {
   if (pin == 2) return (g_activeCan && g_activeCan->hasPending()) ? LOW : HIGH;
+  if (pin == 8) return g_accPin;
   return HIGH;
 }
 
@@ -64,7 +93,28 @@ static void okLog(const char *needle, const char *what) { ok(logHas(needle), wha
 // One millisecond of bus time per round, all three nodes serviced.
 static void run(int rounds) {
   for (int i = 0; i < rounds; i++) {
-    g_activeCan = &leader::CAN;    leader::loop();
+    g_activeCan = nullptr;         leader::loop();
+    g_activeCan = &follower1::CAN; follower1::loop();
+    g_activeCan = &follower2::CAN; follower2::loop();
+    advance_ms(1);
+  }
+}
+
+/*
+   Run until the simulated clock has advanced by `ms`, rather than for a count
+   of rounds.
+
+   run() advances 1 ms per round, but the sketches also call delay() -- which
+   on the host advances the same clock -- so a round is worth more than a
+   millisecond and the multiplier depends on which branch each loop took.  Fine
+   for "long enough for a transaction"; useless for anything asserting a
+   timeout, where being off by 3x is the difference between proving a debounce
+   works and proving it does not exist.
+*/
+static void runFor(uint32_t ms) {
+  const uint32_t t0 = g_millis;
+  while ((uint32_t)(g_millis - t0) < ms) {
+    g_activeCan = nullptr;         leader::loop();
     g_activeCan = &follower1::CAN; follower1::loop();
     g_activeCan = &follower2::CAN; follower2::loop();
     advance_ms(1);
@@ -86,7 +136,7 @@ int main() {
   g_activeCan = &follower1::CAN; follower1::setup();
   g_activeCan = &follower2::CAN; follower2::setup();
   g_log.clear();
-  g_activeCan = &leader::CAN;    leader::setup();
+  g_activeCan = nullptr;         leader::setup();
   run(400);
 
   /*
@@ -95,9 +145,28 @@ int main() {
   */
   printf("\nlisten-only is the boot default\n");
   ok(leader::busMode.listenOnly(), "the leader comes up in listen-only");
-  ok(leader::CAN.mode == MCP_LISTENONLY,
+  ok(leader::CAN.mode() == TWAI_MODE_LISTEN_ONLY,
      "and the controller was actually put there, not merely gated in software");
+  ok(g_twai.g.mode == TWAI_MODE_LISTEN_ONLY,
+     "the driver was installed in listen-only, which is where the silicon enforces it");
+  ok(leader::CAN.isSilent(),
+     "and the transceiver's own silent pin agrees -- two independent locks");
   okLog("bus mode listen-only", "the banner says so");
+
+  /*
+     A guard against a whole class of rot rather than one string.
+
+     The leader shipped for a while telling anyone who typed `mode` that "the
+     MCP2515 is in listen-only mode" -- on a board that has not had an MCP2515
+     since the front end was replaced.  Comments comparing the two controllers
+     are worth keeping; console output naming hardware this node does not have
+     is a lie told to whoever is trying to debug it, and it survived because
+     nothing was watching the strings.
+  */
+  ok(!logHas("MCP2515") && !logHas("mcp2515"),
+     "and nothing the leader prints names a controller it does not have");
+  okLog("TWAI listen-only", "it names the controller it does have");
+  okLog("TJA1051", "and the transceiver whose silent pin is the second lock");
   ok(!logHas("[ECU 0 / 0x7E8]"), "and it did not open by scanning the bus");
 
   const size_t quiet = g_defaultBus.frames.size();
@@ -111,7 +180,8 @@ int main() {
 
   command("mode write");
   ok(leader::busMode.mode() == BusMode::Write, "write mode was taken");
-  ok(leader::CAN.mode == MCP_NORMAL, "and the controller followed it into normal mode");
+  ok(leader::CAN.mode() == TWAI_MODE_NORMAL, "and the controller followed it into normal mode");
+  ok(!leader::CAN.isSilent(), "and the transceiver came out of silent mode with it");
 
   printf("\nopening scan\n");
   command("scan");
@@ -121,7 +191,7 @@ int main() {
   okLog("PIDs 01-20 supported: 01 0C 0D 1F", "TCM advertises its smaller set");
 
   command("vin");
-  okLog("VIN = \"CANBENCHECU000001\"", "segmented VIN reassembled end to end");
+  okLog("VIN = \"4S4BSBNC7G3283471\"", "segmented VIN reassembled end to end");
   ok(!logHas("[ECU 1"), "TCM stayed silent on a VIN it does not own");
 
   command("dtc");
@@ -177,6 +247,37 @@ int main() {
   command("lamp");
   okLog("ECU 1  off", "state readout reports the confirmed value");
 
+  /*
+     Service 08 test id 0x02: the leader's switch for the vehicle simulator
+     that now lives inside follower1.
+
+     Two properties worth holding down.  The ECM must actually start and stop
+     generating -- checked on its own flag, not on the acknowledgement, because
+     a node that echoed the request without acting would otherwise pass.  And
+     the TCM, which carries no generator, must refuse rather than accept: a
+     bench where every node quietly accepted every subfunction would teach you
+     nothing about the one that does.
+  */
+  printf("\nthe simulated traffic generator, over service 08\n");
+  ok(!follower1::simOn, "the ECM boots with its traffic generator stopped");
+
+  command("sim 0 1");
+  okLog("simulated traffic ON (acknowledged)", "service 08 test id 02 came back acknowledged");
+  ok(follower1::simOn, "and the ECM actually started generating");
+  ok(!follower2::lampOn && !follower1::lampOn,
+     "while the lamp sharing that service stayed where it was");
+
+  command("sim 0 0");
+  okLog("simulated traffic off (acknowledged)", "and it can be stopped again");
+  ok(!follower1::simOn, "the ECM stopped generating");
+
+  // The TCM has no generator, so it must say so rather than accept.
+  command("sim 1 1");
+  okLog("sub-function not supported", "a node without a generator refuses the subfunction");
+
+  command("sim 9 1");
+  okLog("ecu must be 0-7", "and an out-of-range ECU is caught before anything is transmitted");
+
   command("pids 0");
   okLog("PIDs 21-40 supported: 2F 40", "supported-PID chain continues into block 2");
   okLog("PIDs 41-60 supported: 42 46 5C", "and into block 3");
@@ -185,9 +286,9 @@ int main() {
   okLog("Coolant temp", "arbitrary request/response works");
 
   printf("\nacceptance filters, as configured by the sketches\n");
-  ok(leader::CAN.accepts(0x7E8) && leader::CAN.accepts(0x7EF), "leader accepts the whole 0x7E8-0x7EF range");
-  ok(!leader::CAN.accepts(0x7DF), "leader rejects its own broadcast address");
-  ok(!leader::CAN.accepts(0x123), "leader rejects unrelated bus traffic");
+  ok(leader::CAN.acceptsId(0x7E8) && leader::CAN.acceptsId(0x7EF), "leader accepts the whole 0x7E8-0x7EF range");
+  ok(!leader::CAN.acceptsId(0x7DF), "leader rejects its own broadcast address");
+  ok(!leader::CAN.acceptsId(0x123), "leader rejects unrelated bus traffic");
   ok(follower1::CAN.accepts(0x7DF) && follower1::CAN.accepts(0x7E0), "ECM accepts broadcast and its own request ID");
   ok(!follower1::CAN.accepts(0x7E1), "ECM ignores the TCM's request ID");
   ok(!follower1::CAN.accepts(0x7E9), "ECM never sees the TCM's responses");
@@ -200,15 +301,25 @@ int main() {
      is what makes the node survivable on a car.  The sniffer deliberately
      takes them down, and the assertions here are about that trade -- traffic
      this node was never addressed by arrives, and the bus mode survives the
-     filter rewrite that would otherwise have quietly undone it.
+     filter change that would otherwise have quietly undone it.
+
+     That last one used to guard an MCP2515 ordering trap: init_Mask walked the
+     chip through configuration mode and back, so a mode set before the filter
+     write was silently lost.  On TWAI the trap cannot exist -- mode and filter
+     are both fixed at twai_driver_install() and a filter change is a reinstall
+     carrying both -- but the assertion is kept, because "opening the filters
+     left the node passive" is a real failure whatever the mechanism, and this
+     is the test that would catch it coming back.
   */
   printf("\nsniffing opens the filters, and closes them again\n");
   command("sniff on");
   okLog("!R", "the reset marker goes out before any row");
   ok(leader::sniffer.enabled(), "the sniffer is running");
-  ok(leader::CAN.accepts(0x123), "the acceptance filters are open");
-  ok(leader::CAN.mode == MCP_NORMAL,
-     "and the bus mode survived init_Mask walking the chip through config mode");
+  ok(leader::CAN.acceptsId(0x123), "the acceptance filters are open");
+  ok(leader::CAN.mode() == TWAI_MODE_NORMAL,
+     "and the bus mode survived the reinstall that opening the filters requires");
+  ok(g_twai.g.mode == TWAI_MODE_NORMAL,
+     "the reinstalled driver carried the mode with it, rather than defaulting passive");
 
   // A node the leader has never spoken to, on an id the OBD filters discard
   // outright -- a body-bus frame, which is the whole reason this feature exists.
@@ -231,8 +342,8 @@ int main() {
   okLog("!1A0 8 00 00 20 00 00 00 00 00", "a byte that moved is reported");
 
   command("sniff off");
-  ok(!leader::CAN.accepts(0x123), "the filters closed behind it");
-  ok(leader::CAN.accepts(0x7E8), "with the OBD response range restored");
+  ok(!leader::CAN.acceptsId(0x123), "the filters closed behind it");
+  ok(leader::CAN.acceptsId(0x7E8), "with the OBD response range restored");
 
   command("clear");
   run(400);
@@ -248,8 +359,142 @@ int main() {
   */
   command("mode listen");
   ok(leader::busMode.listenOnly(), "the console can put it back");
-  ok(leader::CAN.mode == MCP_LISTENONLY, "and the controller goes with it");
+  ok(!logHas("MCP2515"), "and says so without naming the wrong controller");
+  ok(leader::CAN.mode() == TWAI_MODE_LISTEN_ONLY, "and the controller goes with it");
 
+  /*
+     Parked and live.
+
+     The accessory line is the only input, and everything here is about the
+     three ways parking can be wrong: too eager (parking during a transaction,
+     stranding a transfer), too slow to notice, or parking without going
+     passive first.  That last one is the one with teeth -- a sleeping node
+     that still ACKs is still a bus participant, and the whole point of
+     forcing listen-only on the way in is that nobody has to remember to.
+
+     The power saving itself is not asserted, here or anywhere: whether a
+     bonded phone can still reach a parked node depends on the BLE controller
+     surviving light sleep, which this core's sdkconfig says it will not and
+     which only a bench can settle.  See ENABLE_LIGHT_SLEEP in the sketch.
+  */
+  /*
+     The two commands that replaced `rail`.  Not deep checks -- what they mostly
+     buy is that the bring-up output exists and is not a format-string crash in
+     a path nobody runs until they are standing at a bench with a board that is
+     not working.  The GPIO line is the one that earns its place: it is the
+     answer to the pin-remap trap, and it has to be readable.
+  */
+  printf("\nthe console can report the controller\n");
+  command("can");
+  okLog("D9 RX -> GPIO 18", "`can` reports the resolved RX pad, not the Arduino pin number");
+  okLog("D10 TX -> GPIO 21", "and the resolved TX pad");
+  okLog("sample point 80%", "with the bit timing it was configured for");
+  okLog("0x7E8-0x7EF only", "and which ids the filter is passing");
+
+  command("park");
+  okLog("accessory", "`park` reports the accessory line");
+  okLog("the TJA1051 has no standby", "and is honest that the transceiver stays powered");
+
+  printf("\nparked and live follow the accessory line\n");
+
+  g_accPin = LOW;                     // live
+  runFor(1200);
+  ok(!leader::parked, "a node with the accessory line live stays awake");
+  ok(leader::bleAccess.lastAccessory() == 1,
+     "and tells the app the accessories are on");
+
+  command("mode write");
+  ok(leader::busMode.writeEnabled(), "and can be put into write mode");
+
+  // Off, but not yet for long enough.  The debounce exists because cranking
+  // drops this line for a few hundred milliseconds.
+  g_accPin = HIGH;
+  runFor(500);                        // half the debounce, and no more
+  ok(!leader::parked, "a brief dropout does not park the node -- cranking must not");
+  /*
+     The same dropout, seen from the phone.  This is the assertion the accessory
+     byte exists for: reporting the raw pin instead of the debounced value would
+     pass every parking check above and still blink the app's indicator off on
+     every engine start.
+  */
+  ok(leader::bleAccess.lastAccessory() == 1,
+     "and does not blink the app's accessory indicator off either");
+
+  runFor(900);                        // now well past ACC_DEBOUNCE_MS
+  ok(leader::parked, "a sustained loss of the accessory line parks it");
+  ok(leader::bleAccess.lastAccessory() == 0,
+     "and a sustained loss does reach the app");
+  ok(leader::busMode.listenOnly(),
+     "and parking forces the bus passive rather than trusting it to be");
+  ok(leader::CAN.mode() == TWAI_MODE_LISTEN_ONLY,
+     "the controller itself, not just the software mirror");
+  ok(leader::CAN.isSilent(),
+     "and the transceiver's silent pin with it -- a parked node ACKs nothing");
+
+  const size_t parkedQuiet = g_defaultBus.frames.size();
+  runFor(400);
+  ok(g_defaultBus.frames.size() == parkedQuiet, "a parked node puts nothing on the wire");
+
+  g_accPin = LOW;
+  runFor(200);
+  ok(!leader::parked, "and the line coming back wakes it");
+  /*
+     Waking and reporting are not the same instant, and that is deliberate.
+
+     Presence wakes the node immediately -- it has work to do and no reason to
+     wait.  The byte the app renders waits out the full debounce, because the
+     indicator is the thing that must not flicker.  Asserting the lag pins both
+     halves; asserting only the settled value would pass just as well against a
+     sketch that reported the raw pin.
+  */
+  ok(leader::bleAccess.lastAccessory() == 0,
+     "though the app is not told yet -- the indicator waits out the debounce");
+
+  runFor(900);
+  ok(leader::bleAccess.lastAccessory() == 1, "and hears it once the line has held");
+  ok(leader::busMode.listenOnly(),
+     "waking does not restore write mode -- that is asked for, never resumed");
+
+  /*
+     The regression that prompted all of the above.
+
+     Parking and waking used to share one condition, and that condition
+     included "is a transaction in flight".  So every request woke the node and
+     every completed request parked it again -- and parking forces listen-only.
+     `mode write` therefore survived exactly one request before silently
+     reverting, taking the transceiver's S pin back high with it.  On a bench
+     with the accessory line unwired -- which reads "off" through its pull-up --
+     that is a leader that appears to ignore `mode write` and transmits nothing.
+
+     Work must not wake a parked node, and a finished request must not park one.
+  */
+  printf("\nwork does not wake a parked node, and finishing does not re-park it\n");
+
+  g_accPin = HIGH;
+  runFor(1500);
+  ok(leader::parked, "parked with the accessory line off");
+
+  command("mode write");
+  ok(leader::busMode.writeEnabled(), "write mode is honoured even while parked -- it was asked for");
+  ok(!leader::CAN.isSilent(), "and the transceiver came out of silent mode");
+
+  const size_t beforeScan = g_defaultBus.frames.size();
+  command("scan");
+  ok(g_defaultBus.frames.size() > beforeScan, "a scan from a parked node reaches the bus");
+  okLog("[ECU 0 / 0x7E8]", "and both ECUs answer it");
+
+  ok(leader::busMode.writeEnabled(),
+     "write mode SURVIVES the completed transaction rather than silently reverting");
+  ok(!leader::CAN.isSilent(),
+     "and the S pin stays low -- the symptom that made this visible on the bench");
+
+  const size_t beforeSecond = g_defaultBus.frames.size();
+  command("scan");
+  ok(g_defaultBus.frames.size() > beforeSecond,
+     "and a second scan works too, which the one-shot bug made impossible");
+
+  g_accPin = LOW;
+  runFor(200);
 
   printf("\n%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

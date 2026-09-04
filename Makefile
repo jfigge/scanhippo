@@ -2,13 +2,14 @@
 #
 #   make check     everything that can be verified without hardware
 #   make debug     run the app on an attached device, tethered to this Mac
+#   make mac       run the app on this Mac, using its own Bluetooth radio
 #   make install   put a standalone release build on the phone, then unplug
 
 SHELL := /bin/bash
 APP   := src/app
 HOST  := src/test/host
 
-.PHONY: help check firmware analyze test debug release install apk icon clean
+.PHONY: help check firmware analyze test debug mac release install apk icon clean
 
 help:  ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -27,6 +28,16 @@ test:  ## App unit tests
 
 debug:  ## Run the app on the attached device (BLE needs a real one, not a simulator)
 	@cd $(APP) && flutter run --debug
+
+# -d macos, not a bare `flutter run`: with a phone plugged in that picks the
+# phone, and this target exists precisely for when you do not want it to. The
+# Mac scans with its own radio, so the board is reachable with nothing attached
+# but USB for the console -- which is the whole point during bring-up.
+#
+# It bonds like any other central, so it spends one of the board's two slots.
+# `bonds` on the USB console shows what it took; `bonds forget <n>` gives it back.
+mac:  ## Run the app on this Mac, using its own Bluetooth radio
+	@cd $(APP) && flutter run -d macos
 
 release:  ## Build the standalone iOS app — AOT, no host, no debug session
 	@cd $(APP) && flutter build ios --release

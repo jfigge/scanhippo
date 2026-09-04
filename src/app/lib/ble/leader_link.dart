@@ -37,6 +37,8 @@ class AccessState {
     required this.lastResultSeq,
     required this.busModeWrite,
     required this.busModeKnown,
+    required this.accessoryOn,
+    required this.accessoryKnown,
     required this.known,
   });
 
@@ -68,6 +70,24 @@ class AccessState {
   /// failure a read-only indicator must not have.
   final bool busModeKnown;
 
+  /// Whether the car's accessory line is live — the ignition/ACC sense the
+  /// board reads on D8, debounced by the firmware over a full second so that
+  /// cranking, which drops the line for a few hundred milliseconds, does not
+  /// register as the car being switched off.
+  ///
+  /// This is the line itself, not the board's parked state. The two differ on
+  /// purpose: a connected phone holds the node awake, so it is unparked with
+  /// the accessories off far more often than not.
+  final bool accessoryOn;
+
+  /// Whether the board reported an accessory state at all.
+  ///
+  /// Apart from [accessoryOn] for the same reason [busModeKnown] is apart from
+  /// [busModeWrite] — firmware from before this feature sends an eight-byte
+  /// packet with no ninth byte to read. The indicator draws nothing at all
+  /// rather than a confident "off".
+  final bool accessoryKnown;
+
   /// False before the board has reported anything, so the UI can say "unknown"
   /// rather than draw a confident zero.
   final bool known;
@@ -82,13 +102,18 @@ class AccessState {
     lastResultSeq: 0,
     busModeWrite: false,
     busModeKnown: false,
+    accessoryOn: false,
+    accessoryKnown: false,
     known: false,
   );
 
-  /// Eight bytes, laid out by BleAccess.h — seven from firmware that predates
-  /// the bus mode. A packet shorter than seven is treated as no packet: a
-  /// partial read would otherwise render as "0 of 0 bonds", which reads as a
-  /// wiped board.
+  /// Nine bytes, laid out by BleAccess.h — eight from firmware that predates
+  /// the accessory line, seven from before the bus mode. A packet shorter than
+  /// seven is treated as no packet: a partial read would otherwise render as
+  /// "0 of 0 bonds", which reads as a wiped board.
+  ///
+  /// Every field past the seventh byte is guarded on length rather than
+  /// defaulted, which is the whole reason the packet can grow by appending.
   static AccessState? parse(List<int> v) {
     if (v.length < 7) return null;
     return AccessState(
@@ -101,6 +126,8 @@ class AccessState {
       lastResultSeq: v[6],
       busModeWrite: v.length > 7 && v[7] != 0,
       busModeKnown: v.length > 7,
+      accessoryOn: v.length > 8 && v[8] != 0,
+      accessoryKnown: v.length > 8,
       known: true,
     );
   }
@@ -469,6 +496,15 @@ class LeaderLink extends ChangeNotifier {
   /// reachable without a board otherwise.
   @visibleForTesting
   void debugFeedLine(String line) => _onLine(line);
+
+  /// Feed one access-state packet as if the board had notified it.
+  ///
+  /// The same seam, for the other pipe. Without it there is no way to reach any
+  /// state but [AccessState.unknown] in a test — the field is written only by a
+  /// characteristic that needs a real board — so the badges' write-mode and
+  /// accessory branches would go permanently uncovered.
+  @visibleForTesting
+  void debugFeedAccess(List<int> bytes) => _onAccessBytes(bytes);
 
   /// The board prints `VIN = "..."` when mode 09 PID 02 comes back. Parsing the
   /// console rather than adding a characteristic keeps the one-protocol rule:

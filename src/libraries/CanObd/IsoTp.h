@@ -25,7 +25,25 @@
 #define CANOBD_ISOTP_H
 
 #include <Arduino.h>
-#include <mcp_can.h>
+
+/*
+   No driver include, and no driver type in any signature below.
+
+   This layer needs exactly one thing from a controller -- put these eight
+   bytes on the wire under this id -- and it is the only part of the stack the
+   leader and the followers still share now that the leader is on the ESP32's
+   own TWAI peripheral while the followers remain MCP2515 parts.
+
+   So the driver is a template parameter, resolved at the call site.  Same
+   shape as ResetTrigger<Store> and Sniffer<CAP> elsewhere in this library, and
+   it matters more here than style usually does: the alternative, a virtual
+   base with two implementations, would put a vtable and an indirect call into
+   the transmit path of an ATmega328P with 2 kB of SRAM.
+
+   Deduction does the work.  follower1.ino, follower2.ino and simulator.ino
+   pass the same driver object they always did and needed no edit for this
+   change -- which is the property worth preserving, not the templating.
+*/
 
 // ---------------------------------------------------------------- constants
 
@@ -61,11 +79,19 @@ inline uint32_t isotpStMinToMicros(uint8_t stMin) {
   return 127000UL;
 }
 
-// Every frame this layer emits is padded to 8 bytes.
-inline bool isotpSendRaw(MCP_CAN &can, uint32_t id, const uint8_t *d, uint8_t n) {
+/*
+   Every frame this layer emits is padded to 8 bytes.
+
+   The success test is `== 0` rather than `== CAN_OK` so this header no longer
+   needs <mcp_can.h>.  Both drivers agree on the value: mcp_can defines CAN_OK
+   as 0, and TwaiBus::sendMsgBuf returns 0 for the same reason -- it exists to
+   satisfy this one call.
+*/
+template <class Driver>
+inline bool isotpSendRaw(Driver &can, uint32_t id, const uint8_t *d, uint8_t n) {
   uint8_t f[8];
   for (uint8_t i = 0; i < 8; i++) f[i] = (i < n) ? d[i] : (uint8_t)ISOTP_PAD_BYTE;
-  return can.sendMsgBuf(id, 0, 8, f) == CAN_OK;
+  return can.sendMsgBuf(id, 0, 8, f) == 0;
 }
 
 // ---------------------------------------------------------------- receiver
@@ -123,7 +149,8 @@ public:
   bool silent = false;
 
   // Returns true when the frame belonged to this channel.
-  bool feed(MCP_CAN &can, uint32_t id, const uint8_t *d, uint8_t dlc) {
+  template <class Driver>
+  bool feed(Driver &can, uint32_t id, const uint8_t *d, uint8_t dlc) {
     if (id != _rxId || dlc < 1) return false;
 
     switch (d[0] & ISOTP_PCI_MASK) {
@@ -231,7 +258,8 @@ public:
 
   // Queues a payload.  Single frames go out immediately; longer ones emit the
   // First Frame here and wait for the peer's Flow Control.
-  bool send(MCP_CAN &can, const uint8_t *payload, uint16_t len) {
+  template <class Driver>
+  bool send(Driver &can, const uint8_t *payload, uint16_t len) {
     if (busy() || len == 0 || len > CAP) return false;
 
     if (len <= 7) {
@@ -284,7 +312,8 @@ public:
     return true;
   }
 
-  void poll(MCP_CAN &can) {
+  template <class Driver>
+  void poll(Driver &can) {
     if (_status == WaitFC) {
       if ((int32_t)(millis() - _tDeadline) >= 0) _status = Failed;
       return;

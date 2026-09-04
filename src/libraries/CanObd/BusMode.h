@@ -8,11 +8,11 @@
 
    So the node has two states.
 
-     listen-only   the controller is in MCP2515 Listen-Only mode.  It receives
+     listen-only   the controller is in its own listen-only mode.  It receives
                    everything and drives nothing -- no transmitted frames, no
                    ACK bits, no error frames.  A bus analyser looking at the
                    wire cannot tell this node is attached.
-     write         MCP_NORMAL.  The node is a full participant.
+     write         normal mode.  The node is a full participant.
 
    THREE PROPERTIES, AND THE ORDER MATTERS.
 
@@ -37,6 +37,11 @@
         error-flagging.)  So the mode is set on the chip, and allowTransmit()
         exists to fail fast and say why, not to be the wall.
 
+        On TWAI this is stronger still: twai_transmit() returns
+        ESP_ERR_NOT_SUPPORTED outright in listen-only rather than queueing a
+        frame that never leaves.  The driver refuses the call; the firmware
+        does not get the chance to be wrong about it.
+
    ONE THING THE LIBRARY GETS RIGHT, and it is worth knowing because the failure
    path below depends on it.  mcp2515_requestNewMode() does not fire and hope:
    it writes CANCTRL in a loop, reads CANSTAT back, and only reports success
@@ -55,15 +60,32 @@
    apply() belongs *after* the filter calls and has to be repeated after every
    power-on of the CAN half.
 
-   Off ESP32 this is the same code -- it depends only on mcp_can -- so the
-   host suite exercises the real thing rather than a stand-in.
+   WHICH CONTROLLER, AND WHERE THE GLUE LIVES.  This class does not name a
+   driver.  It calls one free function --
+
+       bool canSetListenOnly(Driver &, bool on);
+
+   -- found by argument-dependent lookup at the point of instantiation.  One
+   overload per driver, each next to the type it is about:
+
+       MCP_CAN   in CanObd.h    (register write, MCP_LISTENONLY / MCP_NORMAL)
+       TwaiBus   in TwaiBus.h   (reinstall: mode is fixed at install time)
+
+   Include the header for the driver you are using and the right one is
+   selected.  Forget, and you get an unresolved-overload error at the call --
+   noisy, but at compile time and about the actual problem.
+
+   The templating exists so a 2 kB ATmega does not pay for a vtable it cannot
+   afford; see the same reasoning in IsoTp.h.
+
+   None of this depends on ESP32 headers, so the host suite exercises the real
+   class rather than a stand-in.
 */
 
 #ifndef CANOBD_BUSMODE_H
 #define CANOBD_BUSMODE_H
 
 #include <Arduino.h>
-#include <mcp_can.h>
 
 class BusMode {
 public:
@@ -83,11 +105,13 @@ public:
      above.  Idempotent, so calling it more often than strictly needed costs a
      few SPI bytes and removes a class of bug.
   */
-  bool apply(MCP_CAN &can) { return _drive(can, _mode); }
+  template <class Driver>
+  bool apply(Driver &can) { return _drive(can, _mode); }
 
   // Ask for a mode.  Returns false if the controller did not take it, in which
   // case the state is listen-only -- see _drive().
-  bool set(MCP_CAN &can, Mode want) { return _drive(can, want); }
+  template <class Driver>
+  bool set(Driver &can, Mode want) { return _drive(can, want); }
 
   /*
      May a frame be transmitted right now?
@@ -116,14 +140,14 @@ private:
      allowTransmit() keys off `_mode` and `_mode` is set before the fallback is
      even attempted.
   */
-  bool _drive(MCP_CAN &can, Mode want) {
-    const uint8_t reg = (want == Write) ? (uint8_t)MCP_NORMAL : (uint8_t)MCP_LISTENONLY;
-    if (can.setMode(reg) == CAN_OK) {
+  template <class Driver>
+  bool _drive(Driver &can, Mode want) {
+    if (canSetListenOnly(can, want == ListenOnly)) {
       _mode = want;
       return true;
     }
     _mode = ListenOnly;
-    can.setMode(MCP_LISTENONLY);
+    canSetListenOnly(can, true);
     return false;
   }
 

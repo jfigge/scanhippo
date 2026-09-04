@@ -60,6 +60,8 @@ keys
 src/test/host/test_isotp
 src/test/host/test_reset
 src/test/host/test_busmode
+src/test/host/test_twai
+src/test/host/test_simulator
 src/test/host/integration_test
 src/test/host/sketch_check
 

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <vector>
+#include "bus.h"          // Frame, Bus, g_defaultBus -- shared with driver/twai.h
 
 #define CAN_OK 0
 typedef uint8_t  INT8U;
@@ -46,24 +47,11 @@ typedef uint8_t  INT8U;
 #define MCP_LOOPBACK   0x40
 #define MCP_LISTENONLY 0x60
 
-struct Frame {
-  uint32_t    id;
-  uint8_t     len;
-  uint8_t     d[8];
-  const void *from;
-};
-
-struct Bus {
-  std::vector<Frame> frames;
-};
-
 struct MaskFilt {
   uint8_t sidh = 0, sidl = 0, eid8 = 0, eid0 = 0;
   uint16_t stdId()   const { return (uint16_t)(((uint16_t)sidh << 3) | (sidl >> 5)); }
   uint16_t eidBits() const { return (uint16_t)(((uint16_t)eid8 << 8) | eid0); }
 };
-
-extern Bus g_defaultBus;
 
 class MCP_CAN {
 public:

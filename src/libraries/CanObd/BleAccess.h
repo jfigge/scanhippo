@@ -94,14 +94,19 @@
 /*
    State characteristic layout.
 
-   Grown from 7 bytes to 8 by appending, never by reordering: a phone running
-   last week's build parses the first seven the same way and simply does not
-   see the eighth.  The app treats a 7-byte packet as "this firmware has no bus
-   mode to report" rather than as "listen-only", because a UI that draws a
-   confident safe state it never actually heard is the one failure this whole
-   feature exists to avoid.
+   Grown 7 -> 8 -> 9 by appending, never by reordering: a phone running last
+   week's build parses the bytes it knows exactly as before and simply does not
+   see the ones after them.  That is the whole compatibility story, and it costs
+   nothing as long as nobody ever renumbers.
+
+   The app reads a short packet as "this firmware has nothing to say about that
+   field" rather than as a zero.  A 7-byte packet is not "listen-only" and an
+   8-byte packet is not "accessories off" -- a UI that draws a confident state
+   it never actually heard is the one failure this whole feature exists to
+   avoid.  For the bus mode that means a question mark; for the accessory line
+   it means no icon at all.
 */
-#define BLE_ACCESS_STATE_LEN     8
+#define BLE_ACCESS_STATE_LEN     9
 #define BLE_ACCESS_ST_BONDS      0
 #define BLE_ACCESS_ST_MAXBONDS   1
 #define BLE_ACCESS_ST_ARMED      2
@@ -110,6 +115,7 @@
 #define BLE_ACCESS_ST_RESULT     5
 #define BLE_ACCESS_ST_RESULT_SEQ 6
 #define BLE_ACCESS_ST_BUSMODE    7
+#define BLE_ACCESS_ST_ACCESSORY  8
 
 // ---------------------------------------------------------------- policy
 
@@ -271,6 +277,15 @@ public:
   void reportBusMode(uint8_t mode);
   void setCommandResult(uint8_t r) { _setResult(r); }
 
+  /*
+     The car's accessory line, mirrored the same way and for the same reason:
+     the sketch owns the pin and the debounce, this module owns the packet.
+
+     One-way only, unlike the bus mode.  There is no request to take -- an app
+     cannot turn a car on -- so this is a mirror and nothing else.
+  */
+  void reportAccessory(uint8_t on);
+
   // Bench visibility.  The whitelist is the single most likely thing here to
   // behave differently on real hardware, so being able to read back what was
   // actually filed -- and with which address type -- is one line rather than a
@@ -282,7 +297,7 @@ public:
   void _onConnect(uint16_t connId, esp_bd_addr_t addr);
   void _onDisconnect(uint16_t connId);
   void _onMtu(uint16_t connId, uint16_t mtu);
-  void _onAuth(esp_bd_addr_t addr, bool success);
+  void _onAuth(esp_bd_addr_t addr, bool success, uint8_t failReason);
   bool _onSecurityRequest();
   void _onCtrlWrite(const uint8_t *data, size_t n);
 
@@ -305,6 +320,7 @@ private:
   void _pollResetPin();
   void _reconcileSlots(uint8_t bonds);
   void _publishState(uint8_t bonds);
+  void _reportAuth();
   void _setResult(uint8_t r) { _result = r; _resultSeq++; _dirty = true; }
   int8_t _peerBySlot(uint16_t connId) const;
 
@@ -339,12 +355,34 @@ private:
   volatile uint8_t _cmdOp      = 0;
   volatile uint8_t _cmdArg     = 0;
 
+  /*
+     The last authentication result, latched for poll() to report.
+
+     Same discipline as the queue above, for a weaker but real version of the
+     same reason: this is written on the BLE task, and the report it produces
+     walks the bond list -- a stack call, not a field read.
+
+     One slot, last writer wins.  poll() runs every loop pass and authentication
+     events are seconds apart, so a second completion landing on an unconsumed
+     first is not reachable in practice; if it ever were, the recent one is the
+     one worth seeing.
+  */
+  volatile bool    _authPending = false;
+  volatile bool    _authOk      = false;
+  volatile uint8_t _authReason  = 0;
+  esp_bd_addr_t    _authAddr    = {};
+
   // Listen-only, mirrored from the sketch.  0 rather than a "not yet known"
   // sentinel because it is the boot state of the thing being mirrored: the
   // controller is passive before this module has even been constructed.
   uint8_t _busMode     = 0;
   uint8_t _busModeWant = 0;
   bool    _busModeReq  = false;
+
+  // The accessory line, mirrored from the sketch.  0 for the same reason the
+  // bus mode is: a board that has not read the pin yet has not been told the
+  // car is on, and "off" is the safe thing to claim in the meantime.
+  uint8_t _accessory   = 0;
 
   int8_t   _resetPin   = -1;
   bool     _resetHeld  = false;
@@ -417,7 +455,10 @@ public:
   bool onSecurityRequest() override { return _a->_onSecurityRequest(); }
 
   void onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) override {
-    _a->_onAuth(cmpl.bd_addr, cmpl.success);
+    // fail_reason is only meaningful when success is false, and the struct is
+    // not cleared on success -- so it is forwarded either way and _onAuth is
+    // the one place that decides whether to look at it.
+    _a->_onAuth(cmpl.bd_addr, cmpl.success, cmpl.fail_reason);
   }
 
   bool onConfirmPIN(uint32_t pin) override { (void)pin; return true; }
@@ -754,6 +795,7 @@ inline void BleAccess::_publishState(uint8_t bonds) {
   s[BLE_ACCESS_ST_RESULT]     = _result;
   s[BLE_ACCESS_ST_RESULT_SEQ] = _resultSeq;
   s[BLE_ACCESS_ST_BUSMODE]    = _busMode;
+  s[BLE_ACCESS_ST_ACCESSORY]  = _accessory;
   _stateCh->setValue(s, sizeof(s));
   _stateCh->notify();
 }
@@ -778,6 +820,21 @@ inline void BleAccess::reportBusMode(uint8_t mode) {
   _dirty   = true;
 }
 
+inline void BleAccess::reportAccessory(uint8_t on) {
+  /*
+     The guard above was a warning.  This is the case it was warning about.
+
+     A bus mode changes when somebody asks for one -- a handful of times in a
+     session.  The accessory line is sampled on every pass of loop(), so an
+     unguarded mirror here would not merely be wasteful: it would hold _dirty
+     high permanently and tear the advertising down and back up several hundred
+     times a second, for a byte that changes twice a day.
+  */
+  if (_accessory == on) return;
+  _accessory = on;
+  _dirty     = true;
+}
+
 // --------------------------------------------------------------- recovery pin
 
 inline void BleAccess::_pollResetPin() {
@@ -799,10 +856,71 @@ inline void BleAccess::_pollResetPin() {
   eraseAllBonds("recovery pin held to ground");
 }
 
+/*
+   Why an authentication result is worth printing at all, and why to USB.
+
+   Every characteristic on this board is ENC_MITM, so a peer that fails to
+   authenticate cannot read the BLE console -- sending the explanation over the
+   pipe the failure just closed would be writing it to nobody.  USB is the only
+   place it can land, which is why the passkey goes there and nowhere else too.
+
+   Before this existed the board said nothing at all when a phone was turned
+   away, and the two failures that actually happen -- a wrong passkey, and a
+   phone still holding a key for bonds that were erased here -- were
+   indistinguishable from a wiring or firmware fault.
+*/
+inline void BleAccess::_reportAuth() {
+  if (!_authPending) return;
+
+  // Read then clear, matching the command queue below it.
+  const bool    ok     = _authOk;
+  const uint8_t reason = _authReason;
+  esp_bd_addr_t addr;
+  memcpy(addr, _authAddr, sizeof(esp_bd_addr_t));
+  _authPending = false;
+
+  if (ok) {
+    Serial.print("BLE authenticated ");
+    bleAccessPrintAddr(Serial, addr);
+    Serial.print("\r\n");
+    return;
+  }
+
+  Serial.print("BLE authentication FAILED for ");
+  bleAccessPrintAddr(Serial, addr);
+  Serial.print("\r\n");
+
+  /*
+     Raw, and deliberately not decoded into a name.
+
+     esp_ble_auth_cmpl_t documents this field as "the HCI reason/error code",
+     but Bluedroid also routes SMP Pairing Failed reasons through it, and the
+     two number spaces overlap: 0x06 is "PIN or Key Missing" as an HCI code and
+     "Encryption Key Size" as an SMP one.  Neither enum is in the public SDK
+     headers -- only the private stack ones, which are not shipped -- so a
+     lookup table here would have to guess which space the value came from and
+     would print a confident wrong answer a good part of the time.  The number
+     with the bond check under it is what identifies the failure.
+  */
+  Serial.printf("  reason 0x%02X\r\n", (unsigned)reason);
+
+  // _addrIsBonded() answers true when it cannot tell, so this only fires when
+  // the bond list was actually read and actually lacks the peer.
+  if (!_addrIsBonded(addr)) {
+    Serial.println("  no bond is held here for that address, so either:");
+    Serial.printf("    - a new pairing was refused: the passkey is %06u, USB only\r\n",
+                  (unsigned)BLE_ACCESS_PASSKEY);
+    Serial.println("    - or the peer thinks it is already paired.  Bonds erased here");
+    Serial.println("      do not erase its copy; forget this board in its Bluetooth");
+    Serial.println("      settings and pair again.  Only it can drop the key it kept.");
+  }
+}
+
 // --------------------------------------------------------------- loop
 
 inline void BleAccess::poll() {
   _pollResetPin();
+  _reportAuth();
 
   if (_cmdPending) {
     const uint8_t op = _cmdOp, arg = _cmdArg;
@@ -901,12 +1019,18 @@ inline void BleAccess::_onMtu(uint16_t connId, uint16_t mtu) {
   (void)connId; (void)mtu;            // the console tracks its own session's MTU
 }
 
-inline void BleAccess::_onAuth(esp_bd_addr_t addr, bool success) {
+inline void BleAccess::_onAuth(esp_bd_addr_t addr, bool success, uint8_t failReason) {
   for (uint8_t i = 0; i < BLE_ACCESS_MAX_PEERS; i++) {
     if (!_peers[i].used) continue;
     if (memcmp(_peers[i].addr, addr, sizeof(esp_bd_addr_t)) != 0) continue;
     _peers[i].authenticated = success;
   }
+
+  memcpy(_authAddr, addr, sizeof(esp_bd_addr_t));
+  _authOk      = success;
+  _authReason  = success ? 0 : failReason;
+  _authPending = true;
+
   _generation++;                      // a bond may have just been written
   _dirty = true;
 }
@@ -953,6 +1077,29 @@ inline void BleAccess::report(Print &out) {
   out.print(b);
   snprintf(b, sizeof b, "  last result   %u (seq %u)\r\n", _result, _resultSeq);
   out.print(b);
+
+  /*
+     Who owns the console, and what has been thrown away because they do not.
+
+     A second central can connect, read this service and change the bus mode
+     while every console line it sends is discarded -- the control
+     characteristic has no session check and BleConsole::_onWrite has nothing
+     else.  That asymmetry is invisible from the app, which sees a healthy link
+     and a board that answers some commands and ignores others, so the counter
+     BleConsole has always kept is finally printed somewhere.
+  */
+  if (_console) {
+    if (_console->hasSession()) {
+      snprintf(b, sizeof b, "  console       held by conn %u\r\n",
+               (unsigned)_console->session());
+    } else {
+      snprintf(b, sizeof b, "  console       unclaimed\r\n");
+    }
+    out.print(b);
+    snprintf(b, sizeof b, "  rejected      %lu console write(s) from a peer without it\r\n",
+             (unsigned long)_console->rejectedWrites());
+    out.print(b);
+  }
 
   esp_ble_bond_dev_t list[BLE_ACCESS_MAX_BONDS + 2];
   int num = (int)(sizeof(list) / sizeof(list[0]));
@@ -1026,6 +1173,21 @@ public:
   void    setCommandResult(uint8_t) {}
   void    report(Print &out) { out.write("bonds: not on this build\r\n"); }
   void    reportWhitelist(Print &out) { out.write("whitelist: not on this build\r\n"); }
+
+  /*
+     The one stub that records rather than swallows.
+
+     What the accessory byte is worth testing for is *when* it moves, not what
+     it contains: the sketch must report the debounced line and not the raw pin,
+     or the icon blinks off every time the engine cranks.  That is a timing
+     property of leader.ino, which the host integration suite already drives
+     through a full debounce window -- but only if it can see what was reported.
+  */
+  void    reportAccessory(uint8_t on) { _accessory = on; }
+  uint8_t lastAccessory() const { return _accessory; }
+
+private:
+  uint8_t _accessory = 0;
 };
 
 #endif

@@ -191,6 +191,23 @@ footer a{color:var(--muted)}
 
 <p class="eyebrow">scanhippo · hardware note · 30 Aug 2026</p>
 <h1>The 30 mA Budget</h1>
+
+<div style="border-left:4px solid #c76;padding:0.75em 1em;margin:1.5em 0;background:rgba(204,119,102,0.08)">
+<p style="margin:0 0 0.6em"><strong>Superseded in part — the front end changed after this was written.</strong></p>
+<p style="margin:0 0 0.6em">The leader no longer has an MCP2515. It drives the
+ESP32&#8209;S3's own TWAI controller through an Adafruit CAN Pal
+(TJA1051T/3), so the &ldquo;MCP2515&rdquo; row below is gone entirely from that
+board and the &ldquo;TJA1050&rdquo; row is now a TJA1051T/3. The ladder's
+&ldquo;+ MCP2515 sleep&rdquo; rung no longer exists, and its
+&ldquo;+ a standby transceiver&rdquo; rung is still unbuilt — the TJA1051T/3
+has no standby mode either.</p>
+<p style="margin:0"><strong>The numbers below have not been re-measured against
+the new board and are deliberately left as they were.</strong> Section 04's
+argument survives the swap, which is the useful part: a transceiver with no
+standby sets a floor no firmware reaches under. Re-measure before quoting any
+figure here — see <code>## Power</code> in the README for what changed and what
+the two candidate replacements (SN65HVD230, TJA1042T/3) would buy.</p>
+</div>
 <p class="lede">The leader now speaks BLE, and the app talks to it. Whether the whole node fits in 20–30 mA is a separate question, and the answer is not one the firmware gets to decide on its own.</p>
 
 <div class="headline">

@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../ble/leader_link.dart';
 import '../sniffer/tag_library.dart';
 import '../theme.dart';
-import 'bus_mode_badge.dart';
+import 'status_badges.dart';
 import 'settings_page.dart';
 import 'sniffer_page.dart';
 
@@ -29,6 +29,12 @@ class ConsolePage extends StatefulWidget {
 class _ConsolePageState extends State<ConsolePage> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _focus = FocusNode();
+
+  /// A bus-mode write is in flight. The board answers out of band and can take
+  /// up to three seconds about it, so this both draws the badge's spinner and
+  /// swallows a second tap in the meantime — two writes racing would leave the
+  /// mode wherever the later verdict happened to land.
+  bool _modeBusy = false;
 
   /// The commands worth a thumb rather than a keyboard. `mon` is deliberately
   /// last: it is the only one that keeps producing output until told to stop.
@@ -78,6 +84,40 @@ class _ConsolePageState extends State<ConsolePage> {
         builder: (_) => SettingsPage(link: widget.link, tags: widget.tags),
       ),
     );
+  }
+
+  /// Flip the board between listening and transmitting, from the badge.
+  ///
+  /// No confirmation on the way into write mode. The board is the thing that
+  /// refuses what it cannot do — and it refuses out loud, with a reason — so a
+  /// dialog here would be the app guessing on the silicon's behalf about a
+  /// change that is one more tap to undo.
+  ///
+  /// When there is nothing to toggle this opens Settings instead of doing
+  /// nothing. The disabled switch there already explains both reasons in full
+  /// sentences, and repeating them in a snackbar would be a second copy to keep
+  /// true.
+  Future<void> _toggleBusMode() async {
+    // Before the fallback, not after it: a second tap on a badge that is
+    // already waiting for a verdict should do nothing at all, and a link that
+    // drops mid-write would otherwise answer it by pushing Settings.
+    if (_modeBusy) return;
+
+    final a = widget.link.access;
+    if (!widget.link.isReady || !a.busModeKnown) return _showSettings();
+
+    setState(() => _modeBusy = true);
+    final problem = await widget.link.setBusMode(!a.busModeWrite);
+    if (!mounted) return;
+    setState(() => _modeBusy = false);
+
+    // Nothing to do on success: the badge redraws from the state the board
+    // notified, not from the fact that the write was accepted.
+    if (problem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('The board refused: $problem')),
+      );
+    }
   }
 
   Future<void> _showAccess() async {
@@ -169,14 +209,22 @@ class _ConsolePageState extends State<ConsolePage> {
       body: Column(
         children: [
           /*
-             The bus-mode indicator sits in the body's top-right corner rather
-             than among the app bar's actions.
+             The two status dots sit in the body's top-right corner rather than
+             among the app bar's actions, and the bus-mode one is tappable
+             there, which is worth defending: a control outside the row of
+             controls is normally a mistake.
 
-             Two reasons. It is a status light, not a control, and a row of
-             buttons is where a reader looks for controls. And the app bar is
-             already four icons wide — a fifth would be one more thing to scan
-             past, where the whole design of this badge is to be noticed only
-             when it is loud.
+             What decides it is that these are read far more often than they are
+             pressed. Both are meant to be glanceable and one of them is meant to
+             be ignorable — the whole design of the bus-mode badge is to go
+             unnoticed until it is loud, which an app bar full of evenly weighted
+             icons would undo. The app bar is already four wide; a fifth and
+             sixth would be two more things to scan past, and the accessory dot
+             is not a control at all and has no business in a button row.
+
+             So: the corner is a status area that one of its two dots also
+             accepts a tap on, and Settings stays reachable from the gear for
+             anyone who reads it the other way.
           */
           Expanded(
             child: Stack(
@@ -185,7 +233,17 @@ class _ConsolePageState extends State<ConsolePage> {
                 Positioned(
                   top: 4,
                   right: 6,
-                  child: BusModeBadge(link: widget.link, onTap: _showSettings),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BusModeBadge(
+                        link: widget.link,
+                        onTap: _toggleBusMode,
+                        busy: _modeBusy,
+                      ),
+                      AccessoryBadge(link: widget.link),
+                    ],
+                  ),
                 ),
               ],
             ),

@@ -13,8 +13,20 @@
 #ifndef CANOBD_H
 #define CANOBD_H
 
+#include <mcp_can.h>       // this header is MCP2515-specific; see below
 #include "IsoTp.h"
 #include "Obd2.h"
+
+/*
+   A note on what is and is not in here since the leader moved to TWAI.
+
+   Everything below is MCP2515 register arithmetic and applies only to nodes
+   built around that part -- follower1, follower2 and the simulator.  IsoTp.h
+   and Obd2.h are driver-neutral and are what the leader still uses; it
+   includes those two directly, along with TwaiBus.h, rather than this
+   umbrella.  The include above used to arrive via IsoTp.h and is now explicit,
+   because IsoTp.h no longer knows what a controller is.
+*/
 
 /*
    MCP2515 acceptance filters.
@@ -70,6 +82,25 @@ inline void canObdSetFilters(MCP_CAN &can, uint32_t mask, uint32_t f0, uint32_t 
 */
 inline void canObdAcceptAll(MCP_CAN &can) {
   canObdSetFilters(can, 0x000, 0x000, 0x000);
+}
+
+/*
+   BusMode's driver glue for the MCP2515.
+
+   BusMode.h names no driver -- it calls canSetListenOnly() and lets
+   argument-dependent lookup pick the overload.  This is the MCP2515 one, and
+   it lives here rather than there because this header is where the
+   part-specific knowledge already is.  The TWAI overload is in TwaiBus.h.
+
+   Both mode registers are written through the library's own setMode(), which
+   is a read-back confirmation rather than a fire-and-hope: mcp2515_request-
+   NewMode() writes CANCTRL in a loop and polls CANSTAT until the chip agrees,
+   failing after 200 ms.  So `false` here really does mean the controller does
+   not have the mode it was asked for, which is what makes BusMode's fallback
+   to listen-only meaningful rather than decorative.
+*/
+inline bool canSetListenOnly(MCP_CAN &can, bool on) {
+  return can.setMode(on ? (uint8_t)MCP_LISTENONLY : (uint8_t)MCP_NORMAL) == CAN_OK;
 }
 
 #endif

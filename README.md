@@ -1,7 +1,8 @@
 # scanhippo
 
-An OBD-II diagnostic tool: an Arduino Nano ESP32 on the car's CAN bus, feeding
-a phone app over Bluetooth LE. Hardware and software live in one repository.
+An OBD-II diagnostic tool: an Arduino Nano ESP32 on the car's CAN bus — its own
+TWAI controller driving a TJA1051T/3 transceiver — feeding a phone app over
+Bluetooth LE. Hardware and software live in one repository.
 
 It began as a repair, and the leftover parts were too good to throw away.
 
@@ -167,6 +168,43 @@ Three things on the A side shape the build:
 > Pin numbering varies by trim and model year, so verify against your own
 > harness before cutting anything, and disconnect the battery first.
 
+### The leader's own pins
+
+Arduino pin numbers on the left, raw GPIO on the right, because the difference
+matters: every ESP-IDF call — `driver/twai.h`, `esp_sleep.h`, `driver/gpio.h` —
+takes the **GPIO** number and does not go through the Nano ESP32's pin remap.
+Hand one of them `D9` and you configure GPIO 9, which is the red LED. `setup()`
+prints what it resolved and `can` reprints it on demand; read that rather than
+this table.
+
+| Pin | GPIO | Function |
+|---|---|---|
+| D3 | 6 | Button — toggle ECU 0's lamp (follower1, 0x7E0/0x7E8) |
+| D4 | 7 | Button — toggle ECU 1's lamp (follower2, 0x7E1/0x7E9) |
+| D5 | 8 | LED green — something was acknowledged |
+| D6 | 9 | LED red — a fault, latched until `can clear` |
+| D7 | 10 | BLE bond-reset jumper, held 3 s |
+| D8 | 17 | Accessory sense, **active low** — A20 on the car connector |
+| D9 | 18 | TJA1051 RXD |
+| D10 | 21 | TJA1051 TXD |
+| D11 | 38 | TJA1051 S (silent), driven high whenever the bus is passive |
+
+**On a bench, ground D8 or the leader will park itself.** The pin has a pull-up,
+so an unwired accessory line reads "off", which is correct in a car and means
+"stop talking to the bus" — the node forces listen-only about a second after
+boot and transmits nothing. `setup()` warns when it sees this. Set `ACC_PIN` to
+`-1` on a rig with no accessory line and the node never parks.
+
+D2, D12 and D13 are free — they were the MCP2515's interrupt line and SPI bus.
+D2 is RTC-capable and is where a transceiver load switch would go, if the
+parked current ever has to come down (see `## Power`).
+
+The transceiver is an **Adafruit CAN Pal (5708, TJA1051T/3)**: 3.3 V in, its own
+charge pump for the 5 V the transceiver wants, and V_IO holding the logic at
+3.3 V — so nothing drives 5 V into a GPIO and the level-shifting the MCP2515
+module needed is gone. Its on-board termination switch goes **on** at the two
+ends of the bus and **off** on anything in the middle.
+
 ## Layout
 
     docs/       circuit design notes and generated schematics
@@ -176,20 +214,30 @@ Three things on the A side shape the build:
       app/          the Flutter app — iOS, Android, macOS
       sketches/     Arduino sketches
         leader/       the tester -- Nano ESP32, goes in the car
-        follower1/    bench mock ECU #0, "engine"        (test rig only)
+        follower1/    bench mock ECU #0, "engine", and the
+                      vehicle simulator: 50 ids          (test rig only)
         follower2/    bench mock ECU #1, "transmission"  (test rig only)
       libraries/
-        CanObd/       ISO-TP transport + OBD-II codecs, shared by all three
+        CanObd/       ISO-TP transport + OBD-II codecs, shared by all four
+                      plus the two controller front ends: TwaiBus (the leader,
+                      ESP32-S3 native CAN) and CanObd.h's MCP2515 filter
+                      arithmetic (the ATmega nodes)
                       plus the BLE access layer: BleAccess, BleConsole,
                       ResetTrigger, CanFrame
                       plus the bus mode and frame sniffer: BusMode, Sniffer
+
+`IsoTp` and `BusMode` are templated on the driver rather than naming one, which
+is what lets the leader move to TWAI while the three ATmega nodes stay on the
+MCP2515 — deduction picks the right one at each call site, with no vtable on a
+part with 2 kB of SRAM. `follower1` and `follower2` needed no edit for the
+change.
       test/host/    host verification: no board, no Arduino toolchain
       tools/        link-libraries.sh
 
-The two followers are scaffolding. They exist so the hard paths -- segmented
-responses, several ECUs answering one broadcast, an ECU that stays silent --
-can be exercised on a desk instead of on a driveway. They are not part of the
-shipped product.
+The two followers are scaffolding. They exist so the hard
+paths -- segmented responses, several ECUs answering one broadcast, an ECU that
+stays silent, a bus busy enough to need filtering -- can be exercised on a desk
+instead of on a driveway. They are not part of the shipped product.
 
 Both followers trace every transaction to their own serial port at 115200:
 
@@ -235,10 +283,16 @@ It deliberately offers nothing to download.
 
     ./src/tools/link-libraries.sh          # symlink CanObd into ~/Documents/Arduino/libraries
 
-Also install **mcp_can** by Cory J. Fowler from Library Manager.
+Also install **mcp_can** by Cory J. Fowler from Library Manager. The leader no
+longer needs it — it drives the ESP32-S3's own CAN controller — but the three
+ATmega nodes still do.
 
-Then flash `leader` to the Nano ESP32 and `follower1` / `follower2` to the two
-Nanos. Open the leader's serial monitor at 115200 and type `help`.
+Then flash `leader` to the Nano ESP32 and `follower1` / `follower2` to the
+spare Nanos. That gives you OBD-II transactions straight away; `follower1` also
+carries the vehicle simulator, off at boot and started with `sim 0 1` from the
+leader when you want ambient traffic. Keep `follower2` (0x7E9) running beside
+it either way, for its ACK bits rather than its replies. See below. Open the
+leader's serial monitor at 115200 and type `help`.
 
 ## The app
 
@@ -408,19 +462,21 @@ the entire gate** on the board-to-phone direction, and it defaults to wide open.
   empty, unreadable GATT database. `whitelist` on the console prints what was
   actually filed, and with which address type.
 - **Listening for fob presses while parked contradicts the power budget.** It
-  means the CAN half stays powered -- 23 mA that `docs/power-budget.html` is
-  explicitly trying to remove, in a car with a history of flat batteries. The
-  MCP2515's sleep mode with wake-on-bus-activity preserves both, but only if the
-  transceiver has a standby pin. The TJA1050 does not, which is part of why the
-  transceiver swap is on the list.
+  means the CAN half stays powered, in a car with a history of flat batteries.
+  Wake-on-bus-activity would preserve both, but it needs a transceiver with a
+  standby pin and the TJA1051T/3 fitted does not have one — the swap happened
+  and this is the property it did not buy. See `## Power` for the two parts
+  that would.
 
 ## Listen-only by default
 
 The node boots **passive** and stays that way until somebody asks otherwise.
-The MCP2515 is put in Listen-Only mode, which is not a software convention: the
-protocol engine is disconnected from the bus and drives nothing at all — no
-transmitted frames, **no ACK bits**, no error frames. A bus analyser on the
-same wires cannot tell this node is attached.
+The controller is installed in `TWAI_MODE_LISTEN_ONLY`, which is not a software
+convention: the protocol engine is disconnected from the bus and drives nothing
+at all — no transmitted frames, **no ACK bits**, no error frames. A bus analyser
+on the same wires cannot tell this node is attached. The TJA1051's own `S` pin
+is asserted alongside it, so the transceiver's transmitter is disabled too:
+two independent locks, neither relying on the other being right.
 
     mode                 report it
     mode write           allow transmission
@@ -438,11 +494,13 @@ Three properties, in the order they matter:
    Reboot, brown-out and ignition cycle all land back in listen-only because
    RAM is the only place the state ever was.
 3. **The silicon is the enforcement.** `allowTransmit()` exists to fail fast and
-   say why, not to be the wall — gating `sendMsgBuf()` in software would leave
+   say why, not to be the wall — gating the transmit in software would leave
    the controller ACKing every frame it accepted, and a node that ACKs is a node
    that is participating. (It also hides a real failure: on a bus where this is
    the only listener, its ACK is what stops the actual transmitter
-   error-flagging.)
+   error-flagging.) On TWAI this is stronger than it was on the MCP2515:
+   `twai_transmit()` returns `ESP_ERR_NOT_SUPPORTED` in listen-only and refuses
+   the call outright, rather than queueing a frame that never leaves.
 
 Everything that transmits follows from it. `scan`, `dtc`, `clear`, `raw`, the
 lamp buttons and `mon` are all refused with a message rather than a timeout,
@@ -456,17 +514,26 @@ would now be refused on every boot, training whoever reads the console to skip
 the one message saying the bus is protected — and a tool that starts by talking
 to a car it has just been plugged into is the wrong default anyway.
 
-One ordering trap, and it is the `mcp_can` traps all over again: `mcp2515_init()`
-ends with `mcpMode = MCP_LOOPBACK` and leaves the chip there, and
-`init_Mask`/`init_Filt` walk it through configuration mode and back to whatever
-`mcpMode` last held. So the mode has to be re-asserted after `begin()` **and**
-after every filter change, which is why `canApplyFilters()` in `leader.ino` does
-both together and nothing else calls either half on its own.
+**The ordering trap this section used to describe is gone.** On the MCP2515
+`mcp2515_init()` ended with `mcpMode = MCP_LOOPBACK` and left the chip there,
+and `init_Mask`/`init_Filt` walked it through configuration mode and back — so
+the mode had to be re-asserted after `begin()` **and** after every filter
+change, and a sketch that forgot received nothing and looked unwired.
+
+On TWAI the window cannot exist. Mode and acceptance filter are both fixed at
+`twai_driver_install()` and there is no runtime setter for either, so changing
+one is a full stop → uninstall → install → start carrying both. `canApplyFilters()`
+still does the two together, and `TwaiBus` makes each setter idempotent so that
+`BusMode` re-asserting a mode it already holds — which it does, often — costs
+nothing instead of tearing the controller down. The integration suite keeps the
+assertion that opening the filters leaves the node in write mode, because
+"sniffing quietly made the node passive" is a real failure whatever the
+mechanism.
 
 ### The read-only toggle, in both apps
 
 Both builds get a **read-only toggle** in Settings, defaulted on, and a small
-translucent **status icon** in the top-right corner of the main screen. Two
+translucent **status badge** in the top-right corner of the main screen. Two
 things about the toggle are load-bearing:
 
 - It renders `AccessState.busModeWrite` — what the board reported — and there is
@@ -481,6 +548,52 @@ The badge is weighted unevenly on purpose: listen-only is a low-opacity outline
 that sits behind whatever the screen is for, and write mode is opaque, filled and
 warn-coloured. An indicator drawn with equal weight in both states is one nobody
 reads, and the state worth noticing is the riskier one.
+
+**Tapping the badge flips the mode**, without leaving the screen. It reads as a
+status light and behaves as a switch, which is a real tension — the defence is
+that the trip to Settings and back was three steps around the one thing most
+likely to be changed while standing at a car, and the gear icon two inches away
+still goes to the same page. There is no confirmation on the way into write
+mode: the board is what refuses, it refuses out loud with a reason, and the
+change is one more tap to undo. When there is nothing to toggle — no connection,
+or a board with no mode to report — the tap opens Settings instead, where the
+disabled switch already explains which of the two it is in full sentences.
+
+Nothing about the tap moves the icon. It draws the board's state and only that,
+so a tap is a request: the badge shows a spinner until the verdict arrives (out
+of band, up to three seconds — see the trap below), then moves, or does not move
+at all and puts the board's reason in a snackbar.
+
+### The accessory dot
+
+Underneath it, a second and much simpler indicator: green when the car's
+accessory line is live, muted and translucent when it is not.
+
+It reports the **line**, not the node's `parked` flag. The two differ on purpose
+and the difference is the whole reason this is worth drawing — a node cannot
+park while a phone is connected, so with the app open `parked` is false almost
+always and would read "on" permanently. What the line says instead is whether
+the car has power, which is a thing the board knows and the person holding the
+phone under a dashboard often does not.
+
+The pair says something neither says alone. Only parking forces listen-only, and
+a connected phone prevents parking, so **a bolt above a dimmed dot is a real and
+reachable state**: the car is off and the board is still allowed to transmit,
+because this app is what is holding it awake.
+
+It is the *debounced* line — the same one-second value parking decides on, not
+the raw pin. Cranking drops the accessory line for a few hundred milliseconds,
+and an indicator that blinked off on every engine start would put the failure
+`ACC_DEBOUNCE_MS` exists to prevent straight back on the phone. The host
+integration suite asserts both halves at the same dropout: the icon does not
+blink, and a sustained loss does get through.
+
+There is no third state and no question mark. Firmware without the ninth state
+byte gets **no dot at all** — a smaller lie than a green one nobody reported,
+and a smaller design than a glyph that vanishes the moment the board is
+reflashed. A board built with `ACC_PIN = -1` has no sense line, reads live by
+construction and never parks, and shows green: correct for a bench rig that is
+powered whenever it is on.
 
 ## The CAN sniffer
 
@@ -579,7 +692,104 @@ becomes a permanent, separate library for a car that does not exist.
 Mac-only, and the reason is the table: eight byte columns plus an ID and a tag,
 read at a glance while your other hand is on a control. That wants a desk.
 
-## Where the bus mode and the sniffer are weak
+## The bench vehicle
+
+The grid's claim is that a manual filter strips the chatter and leaves the one
+message that answered the pedal. Neither follower can test that: they speak only
+when spoken to, and the grid's whole problem is traffic nobody asked for. A car
+can test it, at 3am, on a driveway, once.
+
+So `follower1` is a fake vehicle as well as a mock ECU. Fifty identifiers on
+their own intervals, phase-staggered, in five categories chosen because each one
+lands differently on the filter:
+
+| Category | IDs | What it proves |
+|---|---|---|
+| static | 10 | must **survive** the filter. If one vanishes, the filter is broken |
+| slow | 11 | steps every 3 s — not chatter, but it will eventually be hidden |
+| fast | 20 | every byte, every frame. All twenty must drain away |
+| counter | 3 | the **blind spot**: frozen payload, rolling counter, never looks idle |
+| event | 5 | rows that arrive between 1.4 s and 7.2 s in, long after the session opened |
+| brake | 1 | the headline case |
+
+Everything is driven from one PROGMEM table — id, DLC, period, behaviour — so
+adding a message is one row. That table is 1050 bytes, and putting it in flash
+rather than RAM is not a flourish: built both ways for `arduino:avr:nano`, the
+generator alone is 830 bytes of SRAM (40%) against 1880 (91%, leaving 168 bytes
+of stack). With the ECU folded in beside it, the whole sketch measures **1105
+bytes of SRAM (53%), 943 left for stack**, and 17,116 bytes of flash (55%).
+
+**The load is computed from the table, not written down.** A standard 11-bit
+frame is 47 + 8·DLC bits including the 3-bit intermission — 111 bits at DLC 8, so
+222 µs at 500 kbit/s — and worst-case stuffing adds ⌊(33 + 8·DLC)/4⌋, taking it
+to 135 bits and 270 µs. The table offers **832 frames/s**, which is **18.3%** of
+the bus unstuffed and **22.2%** at the stuffing worst case. `dump` prints those
+figures by summing the table, so editing a period cannot leave the number lying.
+
+**The brake is the point.** `0x224` goes out every 10 ms whether or not the pedal
+is pressed — like a real vehicle, where it is the payload that changes and not
+the presence of the message. A 24-count deadband on the 10-bit ADC (2.3% of
+travel, six to twelve times the wiper noise) holds byte 0 at a hard zero at rest,
+so the frame is bit-for-bit steady and the filter keeps it; turn the pot and the
+row lights up green while bytes 2–7 stay frozen beside it. A brake that jittered
+while released would be hidden along with the chatter and the test would silently
+measure nothing.
+
+`0x224` deliberately carries **no rolling counter**, even though the real Toyota
+frame at that address does. That behaviour lives in the counter category instead
+— `0x1A0`, `0x1A4`, `0x1A8`, frozen payloads with a counter nibble and a Toyota
+checksum — so the bench hands you both shapes and you can watch what each does to
+the grid. The filter cannot hide those three, ever, and that is the known failure
+mode reproduced on purpose rather than avoided.
+
+It answers **mode 09 PID 02** on 0x7DF, so the VIN-scoping and
+tags-per-vehicle feature is testable without a car. The VIN it reports,
+`4S4BSBNC7G3283471`, has a **valid check digit** — the app flags a bad one, and a
+bench rig that permanently showed a warning would train you to ignore the
+warning. Its vehicle-type key is `4S4BSBNCG`, the same one the tag-scope table
+above works through, so `vin 4S4BSBNC8G3299999` is a different car sharing the
+library and `vin 4S4BSBNC4H3200001` is a 2017 that does not.
+
+    help    sim on|off      dump    stats
+    pause               pause 0A0      resume
+    brake 128           brake pot
+    vin                 vin <17 chars>
+
+**The traffic is off at boot**, so `follower1` comes up as a plain ECM and a
+session that only wants OBD-II gets a quiet bus. Start it with `sim on` on the
+node's own console, or `sim 0 1` from the leader -- service 08, test id `0x02`,
+acknowledged the same way the lamp is (`08 02 01` out, `48 02 01` back).
+`follower2` answers that request with `7F 08 12`, sub-function not supported,
+because it carries no generator: "that node cannot" and "nothing is listening"
+should not look alike.
+
+This used to be a separate `simulator` sketch that **replaced** follower1 --
+both answer on 0x7E8, and two nodes transmitting one identifier is the single
+CAN fault that looks like data corruption rather than like a collision. Folding
+it in removes that conflict at its source rather than documenting it.
+
+**follower2 still has to be on the bus, and not for its replies -- for its ACK
+bits.** A CAN frame only transmits successfully if another node acknowledges it,
+and the leader boots into listen-only, where the controller drives nothing onto
+the bus at all, ACK included. The generator plus a passive leader is therefore a
+bus with no acknowledger: every frame fails, the transmit error counter climbs,
+and the node goes error-passive and then bus-off having put *nothing* on the
+wire. Acknowledgement is generated by the protocol engine before acceptance
+filtering, so follower2 acknowledges all fifty identifiers while its own filters
+keep it silent about every one of them.
+
+`mode write` on the leader works too, and costs you the passive default the whole
+sniffer story is built on. A third node is the better answer.
+
+**When the grid stays empty**, in order:
+
+| Check | Meaning |
+|---|---|
+| `stats` on follower1 | `traffic` says whether the generator is even running. Then `frames lost` climbing with `frames sent` at zero means nothing reached the wire — no acknowledger, wrong bit rate, wrong crystal, or missing termination. `frames sent` climbing means the problem is downstream |
+| `sniff on` on the leader | without it the filters are mask `0x7F8` / filter `0x7E8`, so **every** generated ID is rejected in silicon before it reaches the console |
+| `sniff` on the leader | the counters: `frames seen` at zero confirms the bus is silent rather than the link being the problem |
+
+## Where the bus mode, the sniffer and the bench vehicle are weak
 
 - **Listen-only protects the bus, not the car.** Any bonded phone can turn write
   mode on; there is no second permission tier, as specified. It is a guard
@@ -606,22 +816,78 @@ read at a glance while your other hand is on a control. That wants a desk.
   usable while passive, but the *automatic* half of "recognises which car it is
   plugged into" is only automatic once you have allowed transmission at least
   once for that car.
+- **The bench vehicle's identifiers are invented, and only its *shapes* are
+  real.** The period distribution, the counter-plus-checksum form, the DLC
+  variety and the Toyota checksum are drawn from real buses; `0x0A0` meaning a
+  front-left wheel speed is not. This matters more than it looks, because the
+  VIN is a genuine Subaru pattern with a valid check digit: tag a row here and
+  the app will file it under `4S4BSBNCG`, where it will be wrong and shared with
+  every real car of that type. Tag the bench vehicle under a VIN you will not meet.
+- **It cannot saturate the bus, so the sniffer's drop behaviour is untested
+  here.** The table offers 18.3–22.2%, deliberately: it is ambient traffic, not
+  a stress test. One classic Nano transmitting one frame per loop pass is not
+  the instrument for reproducing a bus at half load, and the two-receive-buffer
+  overflow the sniffer is documented to suffer needs one.
+- **Every event ID here repeats.** The case the sniffer can genuinely lose --
+  an ID that appears exactly once in a session -- is the one the bench cannot
+  stage, because a frame sent once may simply have been dropped and the two
+  outcomes are indistinguishable from the grid.
+- **The pot is a linear stand-in for a sensor that is not linear.** Real brake
+  pressure is nowhere near proportional to pedal travel. Byte 0 is right for
+  testing that *a* byte moved and that the row lit up; it is not a model of
+  anything, and calibration read off this rig would be fiction.
 
 ## Power
 
-The node draws about **64 mA** as it stands, against a 20–30 mA target. The
-firmware already runs at 80 MHz, advertises at 100 ms and transmits at −12 dBm;
-`docs/power-budget.html` has the full tally, the three-step ladder down, and the
-measurement plan. Short version: light sleep is the step that matters, and the
-TJA1050's 13 mA — with no sleep mode and no published typical — is what stops
-the last stretch being a firmware problem.
+The node drew about **64 mA** against a 20–30 mA target. Replacing the front end
+removes the MCP2515's share outright: there is no second controller and no
+crystal, and the TJA1051T/3 replaces the TJA1050. `docs/power-budget.html` has
+the full tally and the measurement plan; the numbers there need re-measuring
+against the new board rather than adjusting on paper.
+
+**The board is modified.** The Nano ESP32's 3V3 solder jumper — underside,
+between its own step-down converter and the 3V3 rail — has been cut, and the
+board is fed regulated 3.3 V on the **3V3 pin** from the supply in
+`docs/can-monitor-power-schematics.md`. That was necessary rather than
+opportunistic: the supply outputs 3.3 V, VIN wants 6–21 V, and driving 3V3 with
+the on-board converter still connected back-feeds the output of an active buck.
+
+It takes the on-board converter's quiescent current out of the sleep floor, by
+an amount nobody has measured yet. Three consequences worth carrying around:
+**USB alone no longer powers the board**, there is now **no protection** between
+that supply and a part whose absolute maximum is 3.6 V, and the whole node's
+current is in one 3.3 V lead — which makes every figure below far easier to
+measure than it used to be. See the doc for the decoupling this needs at the
+pin.
+
+Two things now shape the rest, and both are worth knowing before anyone spends
+a week on firmware:
+
+- **The transceiver has no standby.** The TJA1051T/3 has exactly two states,
+  Normal and Silent, and Silent only disables its transmitter — the receiver
+  stays powered and I_CC barely moves. So the CAN Pal draws its quiescent
+  current, roughly **8–10 mA from 3V3** through its charge pump, parked or not.
+  That is a hardware floor; no firmware gets under it. Getting under it needs
+  either a high-side load switch on the module's supply (D2 is free and
+  RTC-capable) or a part that can actually sleep — **SN65HVD230** (370 µA
+  standby, receiver alive, native 3.3 V) or **TJA1042T/3**, which is
+  pin-compatible with what is fitted and has a real standby with bus wake-up.
+- **Light sleep is still the step that matters for the MCU's ~22 mA**, and the
+  parked state machine is built for it — but it is compiled out
+  (`ENABLE_LIGHT_SLEEP`) pending one bench measurement. This core ships with
+  `CONFIG_PM_ENABLE` unset and `CONFIG_BT_CTRL_MODEM_SLEEP` unset, so there is
+  no automatic light sleep to hook into and the BLE controller has no sleep
+  mode of its own. Sleeping with Bluedroid advertising is *expected* to
+  interrupt advertising and drop a live connection. Expected, not measured —
+  park the node, try to connect from a bonded phone, and pick a fallback only
+  if it fails. See `## Next`.
 
 ## Verification
 
     make check                  # firmware suites + app analyze + app tests
     make -C src/test/host check # firmware only
 
-Four suites, 235 firmware checks and 51 app tests, none of which needs
+Six suites, 374 firmware checks and 51 app tests, none of which needs
 hardware. The shim in
 `src/test/host/shim/` must agree with the real driver on type *identity*, not
 just on width -- it once typedef'd `INT32U` to `uint32_t`, which made the
@@ -641,6 +907,12 @@ the core the board is built with.
 - **unit** -- ISO-TP frame bytes, flow control, block size and STmin pacing,
   the timeout paths, DTC and PID codecs, and the MCP2515 mask/filter register
   encoding.
+- **twai** -- the leader's controller: the acceptance filter checked
+  exhaustively over all 2048 standard identifiers against a set computed a
+  different way, the Arduino-pin-to-GPIO remap that has bitten this project
+  twice, that a filter or mode change is a reinstall while re-asserting one
+  already held is free, and that listen-only refuses the transmit at the driver
+  rather than in software.
 - **busmode** -- the bus mode and the sniffer, neither of which needs a sketch:
   that a default-constructed `BusMode` is passive, that a transmit issued anyway
   never reaches the bus, that a controller refusing the mode falls back to
@@ -652,17 +924,33 @@ the core the board is built with.
   *write count*, not just the flag, because a toggle that rewrites the same
   value burns flash on every fob press), and the power-cut-between-stages case
   that the whole feature exists for.
+- **simulator** -- the bench vehicle simulator inside follower1, and specifically the premises
+  the noise filter is judged against: that a static frame is bit-for-bit
+  identical on every one of six seconds of transmissions, that the brake frame
+  is equally steady across the whole ADC deadband and byte 0 is a hard zero,
+  that a rolling-counter frame is *never* identical twice, that no millisecond
+  carries more than four frames, and that the event rows turn up late. The
+  checksum and the VIN check digit are recomputed independently rather than
+  read back from the sketch that produced them.
 - **integration** -- the three real sketches compiled unmodified and run
   against each other on a simulated bus, exchanging actual transactions. It now
   opens by proving the node boots passive: a `scan` puts nothing on the wire,
-  and the frame count either side of it is the assertion. The shim models the
-  MCP2515's operating mode for that -- including `begin()` leaving the chip in
-  loopback, which is what `mcp2515_init()` actually does and what would
-  otherwise let a forgotten `setMode()` pass on the host and fail on the board.
+  and the frame count either side of it is the assertion. The shims model each
+  controller's operating mode for that -- the MCP2515's `begin()` leaving the
+  chip in loopback, which is what `mcp2515_init()` actually does, and TWAI's
+  refusal to install twice or to transmit in listen-only. Either would otherwise
+  let a mistake pass on the host and fail on the board. It closes on the parked
+  state machine: that a brief dropout does not park the node, that a sustained
+  one does, that parking forces the bus passive rather than trusting it to
+  already be, and — at the same dropout — that what the app is told follows the
+  debounce rather than the pin, so the accessory dot does not blink off every
+  time the engine cranks.
 
 The app's own tests cover the pieces a screen would only hide: what counts as a
 change, what the noise filter does to a row and what "recoverable" means, VIN
-decoding and the two tag scopes, and the seven-versus-eight-byte state packet.
+decoding and the two tag scopes, the state packet at all three of its lengths,
+and both status badges — including that each draws nothing rather than a
+confident zero for a field its packet was too short to carry.
 
 ## Addressing
 
@@ -676,7 +964,12 @@ Standard ISO 15765-4, so nothing changes between the bench and a real car:
 
 500 kbit/s, 11-bit identifiers, every frame padded to DLC 8.
 
-## Three traps in mcp_can 1.5.1
+## Three traps in mcp_can 1.5.1 — history, and still live for the followers
+
+The leader no longer uses this library: it drives the ESP32-S3's own TWAI
+controller. `follower1` and `follower2` are ATmega328P boards and
+still do, so none of this is deleted — but read it as applying to those three,
+not to the tester.
 
 Verified against the installed source, and all three are silent failures:
 
@@ -709,13 +1002,32 @@ value*, where the same mismatch is a silent, correct integer conversion.
 
 ## Next
 
-The CAN front end. Replacing the MCP2515 is now the thing that unblocks
-everything else: it is the 23 mA the power budget cannot reach, it is why the
-reset trigger is wired but deaf, and until it lands the fob and ignition frame
-IDs cannot be captured at all -- `sniff on` is now the tool that would capture
-them, and it is pointed at the wrong bus. The body network this car puts the fob
-on is 125 kbit/s on A6/A16, against a controller initialised at 500 on A17/A7.
-That is a second front end, not a filter setting.
+The CAN front end is **done**. The leader runs on the ESP32-S3's own TWAI
+controller with an Adafruit CAN Pal (TJA1051T/3) on D9/D10, and the MCP2515, its
+crystal, its interrupt line and the SPI bus are gone from that board. The three
+ATmega nodes are unchanged and still on the MCP2515.
 
-Sleep with wake-on-bus-activity is the property to select for -- without it,
-listening while parked and hitting 20-30 mA remain mutually exclusive.
+What that unblocked, and what it did not:
+
+1. **The 125 kbit/s body bus is now one constant, not a second front end.**
+   `TWAI_BITRATE_CONFIG` in `TwaiBus.h` — brp 32 instead of 8, same 20 tq
+   structure, same 80.0% sample point — against a controller that needs no
+   matching crystal. The fob and ignition frame IDs on A6/A16 are a `sniff on`
+   at that rate away. That is the next thing to actually do.
+2. **The reset trigger is still deaf, for one fewer reason.** The rail policy
+   that dropped the CAN half 60 s after the last request — exactly the parked
+   state stage 1 had to listen in — no longer exists; the transceiver is
+   powered whenever the board is. What is left is the acceptance filter (a
+   choice now: `sniff on` opens it completely) and the bus rate above. Once the
+   IDs are captured, `setArmFrame`/`setCancelFrame`/`setIgnitionFrame` can
+   finally be called.
+3. **Wake-on-bus-activity is still not available**, and the part chosen cannot
+   provide it — see `## Power`. That was the property to select for and this
+   transceiver does not have it. It is not currently needed, because the parked
+   node wakes on the accessory line and on BLE rather than on traffic, but it
+   is the reason listening while parked and hitting 20–30 mA are still not the
+   same design.
+
+The one open question with a cheap answer: **park the node and try to connect
+from a bonded phone.** Everything about light sleep hangs off it, and it is a
+five-minute bench measurement that no amount of reading settles.
