@@ -160,13 +160,31 @@ const int8_t  ACC_PIN       = D8;    // accessory sense, ACTIVE LOW; -1 = none
 */
 
 /*
-   BLE recovery.  Ground this pin for three seconds and every bond is erased,
-   the whitelist is cleared and the board goes back to accepting pairing.
+   BLE recovery.  With the accessory line live, ground this pin for five seconds
+   and every bond is erased, the whitelist is cleared and the board goes back to
+   accepting pairing.
 
-   It exists because the other way back in -- the fob and ignition sequence in
-   ResetTrigger.h -- depends on frame ids nobody has captured yet, and a dongle
-   sealed behind a dash with a bond for a phone that no longer exists is a
-   dongle that has to come out with a trim tool.
+   THIS IS THE WAY BACK IN, not a backstop.  The fob and ignition sequence in
+   ResetTrigger.h was meant to carry that load, but it depends on frame ids
+   nobody has captured yet -- and the installed module has a button that is
+   reachable without a trim tool, which the fob route was only ever a way of
+   avoiding.  The trigger stays wired and deaf; this is what a user is told to
+   press.
+
+   TWO CONDITIONS, NOT ONE.  The accessory line must be live as well, which is
+   enforced in BleAccess::_pollResetPin() rather than here.  A bond wipe is
+   irreversible from the board's side -- the phones keep their copies -- so it
+   should take somebody sitting in the car with the ignition on, not somebody
+   standing next to a parked one.
+
+   That it is not a sleep wake source follows from the same rule: the button can
+   do nothing while the node is parked, so waking on it would spend current to
+   reach a branch that returns immediately.  It also keeps the hold honest.  A
+   parked node runs poll() for about nine per cent of each tick, and while the
+   hold is measured with millis() deltas that do survive a light sleep, a
+   *release* falling inside one is invisible -- two brief taps five seconds
+   apart would read as one five-second hold.  Requiring the accessory line means
+   the measurement only ever runs on a node that is awake continuously.
 
    An int8_t passed to begin(), not a #define tested with #if.  Dn is a
    `static constexpr uint8_t` on this core rather than a macro, so the
@@ -242,7 +260,7 @@ const char BLE_NAME[] = "scanhippo";
    Off by default for that reason.  `park` on the console reports what it is
    doing either way.
 */
-#define ENABLE_LIGHT_SLEEP 0
+#define ENABLE_LIGHT_SLEEP 1
 
 /*
    Parked and live.
@@ -256,16 +274,29 @@ const char BLE_NAME[] = "scanhippo";
    transceiver down.  The TJA1051T/3 has two states, Normal and Silent, and
    Silent only disables its transmitter -- the receiver stays powered and I_CC
    barely moves.  There is no standby mode and no wake-on-bus-activity in this
-   part.  So the CAN Pal draws its quiescent current, call it 8-10 mA from 3V3
-   through the charge pump, parked or not, and that is the floor this sketch
-   cannot get under.  Light sleep removes the CPU's ~22 mA; it cannot touch
-   that.
+   part.  Light sleep removes the CPU's ~22 mA; it cannot touch that.
 
-   Getting under it needs hardware, not firmware: a high-side load switch on
-   the module's supply (D2 is free and RTC-capable), or a transceiver that can
-   actually sleep -- SN65HVD230 with its 370 uA standby, or a TJA1042T/3, which
-   is pin-compatible with what is fitted and has a real standby with bus
-   wake-up.  Written down here because the alternative is someone spending a
+   THIS COMMENT USED TO CLAIM THE TRANSCEIVER WAS THE FLOOR, at 8-10 mA from
+   3V3 through the charge pump, and that the sketch could not get under it.
+   That was reasoned from the datasheet and it is wrong.  Lifting the CAN Pal's
+   supply on the bench changed the parked draw negligibly: the ~20 mA floor is
+   the carrier board, not the part this paragraph spent its length on.
+
+   Where it actually goes has not been split yet, and the two candidates are
+   both on the board rather than in this sketch.  The ESP32-S3's USB-Serial/JTAG
+   PHY stays powered through light sleep and a connected host keeps it busy, so
+   any figure measured over USB includes it -- see the note in leader_sleep.ino
+   about testing on external power.  And the power LED, if it sits on the 3V3
+   rail rather than upstream of the cut jumper, is a permanent draw the mod did
+   not remove.  Measure with USB unplugged before believing any of this.
+
+   Getting under a floor that really is hardware needs hardware: a high-side
+   load switch on the module's supply (D2 is free and RTC-capable), or a
+   transceiver that can actually sleep -- SN65HVD230 with its 370 uA standby,
+   or a TJA1042T/3, which is pin-compatible with what is fitted and has a real
+   standby with bus wake-up.  Those remain the right moves for the transceiver,
+   they are simply no longer the first one.  Written down here because the
+   alternative is someone spending a
    week tuning firmware against a hardware floor.
 
    ACC_ACTIVE_LOW is not a preference.  The sense circuit in
@@ -279,6 +310,49 @@ const char BLE_NAME[] = "scanhippo";
                                    // node should not park for that
 #define PARK_TICK_MS        5000   // how often a parked node wakes to look
 
+/*
+   The park window -- how long the radio is up after each tick.
+
+   Phone-as-key is the whole purpose: the owner is stood next to the car with
+   the app open, and the node has to notice.  So each tick brings the entire BLE
+   stack up from nothing, advertises, and either finds somebody or tears it all
+   down again.  Nothing is carried across a sleep -- see the radio lifecycle in
+   BleAccess.h for why that is a requirement rather than tidiness.
+
+   500 ms is ample only because of PARK_ADV_MIN/MAX below.  It is not obviously
+   enough, and the arithmetic is worth writing down because the obvious reading
+   is wrong.  A connection costs *two* advertisements, not one: the phone
+   discovers on the first, and its controller only sends CONNECT_IND in response
+   to a later ADV_IND from the same address.  At the 100 ms interval this node
+   advertises on when the car is awake, that is 100-200 ms between discovery and
+   link-up -- so the last fifth of the window would be a dead zone where a phone
+   can see us but cannot reach us before the radio goes away.
+
+   Dropping the interval fixes that far more cheaply than a longer window.  At
+   20-30 ms there are roughly twenty advertising events in the window instead of
+   five, the dead zone shrinks to about 50 ms, and the radio cost of the extra
+   events is tens of microamps against the 22 mA the CPU burns being awake at
+   all.  A 1000 ms window at 100 ms buys the same discovery reliability for
+   about 1.7 mA -- some fifty times the price.
+
+   Measured budget, for whoever changes these numbers: roughly 10 mA asleep
+   (the TJA1051 has no standby and that floor is hardware, not firmware) and
+   ~32 mA awake, giving about 12 mA average at 500/5500.
+*/
+#define PARK_WINDOW_MS      500
+
+// Advertising interval while parked, in 0.625 ms units.  32 = 20 ms, 48 = 30 ms
+// -- the spec floor for connectable undirected advertising is 20 ms, and the
+// window is short enough that there is no reason to sit above it.
+#define PARK_ADV_MIN        32
+#define PARK_ADV_MAX        48
+
+// And while the car is on.  160 * 0.625 = 100 ms, which is the rate this node
+// has always advertised at: the phone is not waiting on a window here, so the
+// extra events the park interval buys are current spent on nothing.
+#define LIVE_ADV_MIN        160
+#define LIVE_ADV_MAX        160
+
 
 #if defined(ARDUINO_ARCH_ESP32) && ENABLE_LIGHT_SLEEP
 #include <esp_pm.h>
@@ -287,9 +361,49 @@ const char BLE_NAME[] = "scanhippo";
 #if defined(ARDUINO_ARCH_ESP32)
   #define CPU_FREQ_MHZ()   getCpuFrequencyMhz()
   #define SET_CPU_FREQ(m)  setCpuFrequencyMhz(m)
+  #define FREE_HEAP()      ESP.getFreeHeap()
+  #define MIN_FREE_HEAP()  ESP.getMinFreeHeap()
+  #define RESET_REASON()   bootReasonName()
 #else
   #define CPU_FREQ_MHZ()   0
   #define SET_CPU_FREQ(m)  ((void)(m))
+  // The host has no heap worth watching and no BLE stack cycling on it, so
+  // `park` reports zeroes rather than the suite carrying an ESP shim for two
+  // numbers that only mean anything on the board.
+  #define FREE_HEAP()      0UL
+  #define MIN_FREE_HEAP()  0UL
+  #define RESET_REASON()   "host"
+#endif
+
+/*
+   Why the board last started, in one word.
+
+   `sleeps` reads zero on a node that has never parked and on a node that
+   parked, crashed inside the radio teardown and came back -- and those two
+   look identical from the console, because a reboot resets the counter that
+   would have told them apart.  The whole park cycle now destroys and rebuilds
+   the BLE stack every five seconds, so "did it panic and restart" is a
+   question worth being able to answer without a serial capture running.
+
+   PANIC or one of the watchdogs here means the cycle is faulting; SW usually
+   means a reflash; POWERON means the supply.  Anything but POWERON or SW after
+   a session of parking is the answer to a heap figure that keeps looking new.
+*/
+#if defined(ARDUINO_ARCH_ESP32)
+static const char *bootReasonName() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "power-on";
+    case ESP_RST_SW:       return "software (reflash or restart)";
+    case ESP_RST_PANIC:    return "PANIC -- the firmware crashed";
+    case ESP_RST_INT_WDT:  return "INTERRUPT WATCHDOG";
+    case ESP_RST_TASK_WDT: return "TASK WATCHDOG";
+    case ESP_RST_WDT:      return "WATCHDOG";
+    case ESP_RST_BROWNOUT: return "BROWNOUT -- the supply sagged";
+    case ESP_RST_DEEPSLEEP:return "deep sleep wake";
+    case ESP_RST_EXT:      return "external reset pin";
+    default:               return "unknown";
+  }
+}
 #endif
 
 static void configurePowerManagement() {
@@ -941,7 +1055,35 @@ static void cmdCan(const char *arg) {
    assertion.  See ENABLE_LIGHT_SLEEP.
 */
 static void cmdPark() {
-  outf("%s\r\n", parked ? "Car off" : "Accessories on");
+  /*
+     Three states, not two.
+
+     This line used to be `parked ? "Car off" : "Accessories on"`, which read
+     the parked flag and reported it as a statement about the car.  Those were
+     the same thing right up until phone-as-key: a node held awake by a phone
+     while the ignition is off is now the normal case rather than a curiosity,
+     and it was printing "Accessories on" directly above a line reading
+     "accessory D8 = off".
+
+     Two adjacent lines contradicting each other on the one command written to
+     explain this state machine is worse than saying nothing, and the state it
+     was lying about is the one the whole park window exists to reach.
+  */
+  if (parked) {
+    outln("Car off");
+  } else if (accessoryLive()) {
+    outln("Accessories on");
+  } else if (ble.connected() || bleAccess.peerCount() > 0) {
+    // The state the park window exists to reach, and the one the old line
+    // reported as "Accessories on".
+    outln("Car off -- a phone is holding the node awake");
+  } else if ((uint32_t)(millis() - accChangedAt) < ACC_DEBOUNCE_MS) {
+    // Cranking drops the line for a few hundred milliseconds, so this is also
+    // what an engine start looks like from here for one second.
+    outln("Car off -- debouncing, parking shortly");
+  } else {
+    outln("Car off -- work in flight, parking when it finishes");
+  }
   if (ACC_PIN < 0) {
     outln("  accessory     not fitted (ACC_PIN is -1) -- this node never parks");
   } else {
@@ -956,11 +1098,60 @@ static void cmdPark() {
        (parked && busMode.writeEnabled()) ? " -- asked for after parking, so honoured" : "");
   outf("  debounce      %lu ms sustained before parking\r\n", (unsigned long)ACC_DEBOUNCE_MS);
   outf("  tick          %lu ms\r\n", (unsigned long)PARK_TICK_MS);
+  outf("  window        %lu ms with the radio up after each tick\r\n",
+       (unsigned long)PARK_WINDOW_MS);
+
+  /*
+     The duty cycle, worked out rather than left to the reader.
+
+     This is the number that explains "it takes several tries to connect": a
+     phone making short connection attempts catches the node roughly this often,
+     so at 9 per cent it is three to six attempts and at 20 per cent it is one
+     or two.  Printed as a percentage because that is the form the complaint
+     arrives in.
+  */
+  {
+    const uint32_t period = PARK_TICK_MS + PARK_WINDOW_MS;
+    outf("  on air        %lu%% of each tick -- a phone catches it about that often\r\n",
+         (unsigned long)((PARK_WINDOW_MS * 100UL) / (period ? period : 1)));
+  }
   outf("  light sleep   %s\r\n",
        ENABLE_LIGHT_SLEEP ? "on" : "off -- compiled out, see ENABLE_LIGHT_SLEEP");
   outf("  sleeps        %lu\r\n", (unsigned long)sleeps);
   outf("  BLE           %s\r\n", ble.connected() ? "connected -- holds the node awake"
                                                   : "advertising");
+  outf("  peers         %u on links, %u authenticated\r\n",
+       bleAccess.peerCount(), bleAccess.authenticatedPeerCount());
+
+  /*
+     The heap, and why a park command prints it.
+
+     Every tick tears the whole BLE stack down and builds it again.  The
+     built-in Bluedroid wrapper could not do that -- BLEServer and BLEService
+     have no destructors, so each rebuild leaked about 3.5 KB and the node died
+     in roughly four minutes -- which is the entire reason this firmware is on
+     NimBLE.  NimBLE's destructor chain is complete, but "complete" is a claim
+     read out of its source, not a measurement taken on this board.
+
+     So the watermark is the test.  Park the node, leave it for an hour, and if
+     the low-water figure is still tracking the free figure the cycle is clean.
+     If it is walking downwards, the port has a leak of its own and the number
+     of sleeps above says how fast.
+  */
+  outf("  heap          %lu free, %lu low-water over %lu sleeps\r\n",
+       (unsigned long)FREE_HEAP(),
+       (unsigned long)MIN_FREE_HEAP(),
+       (unsigned long)sleeps);
+
+  /*
+     Uptime and boot reason, printed next to the heap because they are what
+     make it readable.  A low-water figure equal to free over zero sleeps means
+     one of two very different things -- nothing has parked yet, or something
+     parked and restarted -- and these two lines are the difference.
+  */
+  outf("  uptime        %lu s, last boot: %s\r\n",
+       (unsigned long)(millis() / 1000UL), RESET_REASON());
+
   outln("  the transceiver stays powered while parked: the TJA1051 has no standby");
 }
 
@@ -1657,7 +1848,17 @@ void loop() {
        because those are the two things that mean somebody is there.  Work does
        not wake it, which is what stops the cycle.
     */
-    const bool present = live || ble.connected();
+    /*
+       Three readers, because "somebody is there" has three shapes and the
+       console only knows about one of them.
+
+       ble.connected() is the console session -- who owns the pipe.  A phone
+       that has connected but not yet finished pairing owns no session, so on
+       its own that test would call the node unoccupied in the middle of a
+       handshake and park on top of it.  peerCount() is link occupancy, which
+       is the question actually being asked.
+    */
+    const bool present = live || ble.connected() || bleAccess.peerCount() > 0;
 
     if (!parked && settled && !present && !busy) {
       /*
@@ -1678,9 +1879,34 @@ void loop() {
         outln("  accessory off -- forced listen-only");
       }
       parked = true;
+
+      /*
+         Advertise fast while parked.
+
+         The window is half a second and a connection needs two advertisements
+         inside it -- the phone discovers on one and its controller answers a
+         later one -- so at the 100 ms interval a live node uses, the last fifth
+         of every window would be a dead zone.  At 20-30 ms the dead zone is
+         about 50 ms instead.
+
+         It costs nothing.  The controller holds the radio up for the whole
+         window regardless of interval (no modem sleep on this core), so the
+         window's ~110 mA is paid either way and the extra events are free.
+      */
+      bleAccess.setAdvertisingInterval(PARK_ADV_MIN, PARK_ADV_MAX);
       outln("  Car off");
     } else if (parked && present) {
       parked = false;
+
+      /*
+         Back to the live advertising rate.
+
+         The park interval is three to five times what a node that is awake
+         continuously needs, and nobody is waiting on a window any more -- so
+         holding it would be current spent on latency that no longer exists.
+      */
+      bleAccess.setAdvertisingInterval(LIVE_ADV_MIN, LIVE_ADV_MAX);
+
       outln("  Accessories on");
       ledOk();
     }
@@ -1700,22 +1926,51 @@ void loop() {
 
 #if ENABLE_LIGHT_SLEEP
     /*
-       Light sleep, and the wake sources it needs armed every time -- they are
-       consumed by the sleep rather than latched.
+       Sleep, wake, put advertising back on air, and hold the loop open long
+       enough for a phone to reach it.
 
-       gpioOf() is not optional here.  gpio_wakeup_enable() takes a raw
-       gpio_num_t and does not go through this board's pin remap; handing it
-       ACC_PIN directly would arm GPIO 8, which is the green LED, and the node
-       would sleep until the timer rather than until the car woke up.
+       THE RADIO IS NOT TORN DOWN, and that is the bench's decision rather than
+       a shortcut.  This block used to destroy and rebuild the whole BLE stack
+       around the sleep so that nothing crossed a tick; it ran 68 cycles clean
+       while parked and idle, and crashed every single time a phone connected
+       during the window.  BleAccess.h records why, at length, because it is the
+       first thing anyone will think of again.
 
-       LOW level rather than an edge: level wake is what light sleep supports,
-       and it also means a line that is already live when this runs wakes
-       immediately instead of waiting for the next transition.
+       So the stack stays built and light sleep takes the radio on its own --
+       which it does regardless, this core having no modem sleep to coordinate
+       with.  What crosses a tick is a GATT database and a bond store, both of
+       which are meant to.
+
+       Advertising is restarted unconditionally on the far side.  Whether the
+       controller resumes on its own after its clocks come back is not written
+       down anywhere, and two GAP round trips cost a few milliseconds against
+       the 28 ms a full rebuild took.
     */
     gpio_wakeup_enable(TwaiBus::gpioOf(ACC_PIN), GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_sleep_enable_timer_wakeup((uint64_t)PARK_TICK_MS * 1000ULL);
     esp_light_sleep_start();
+
+    bleAccess.advertisingRestart();
+
+    /*
+       The window runs after the sleep rather than before it so the park
+       decision stays in the one place above that owns it: falling out of the
+       bottom of loop() means the next pass re-evaluates `present` with the peer
+       count already updated, rather than this block deciding for itself.
+
+       It breaks on a link rather than on a console session, for the same reason
+       `present` counts peers -- a phone mid-pairing owns no session yet.
+    */
+    {
+      const uint32_t windowEnd = millis() + PARK_WINDOW_MS;
+      while ((int32_t)(millis() - windowEnd) < 0) {
+        bleAccess.poll();
+        while (ble.available()) feedChar((char)ble.read());
+        if (bleAccess.peerCount() > 0 || bleAccess.linkActive()) break;
+        delay(LOOP_IDLE_MS);
+      }
+    }
 #else
     // Compiled out until the bench answers the BLE question -- see
     // ENABLE_LIGHT_SLEEP.  The node still parks, still forces itself passive

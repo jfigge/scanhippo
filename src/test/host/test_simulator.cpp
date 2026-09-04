@@ -47,8 +47,19 @@ Bus         g_defaultBus;
 SPIClass    SPI;
 MCP_CAN    *g_activeCan = nullptr;
 
+/*
+   D6 and D7 are the key-fob buttons, and they rest HIGH because the sketch
+   drives them with the internal pull-up.  Defaulting the whole map to HIGH
+   rather than LOW matters: a shim that answered LOW would hold both buttons
+   permanently pressed and bury every other assertion here under fob frames.
+*/
+int g_fobLockPin   = HIGH;
+int g_fobUnlockPin = HIGH;
+
 int digitalRead(uint8_t pin) {
   if (pin == 2) return (g_activeCan && g_activeCan->hasPending()) ? LOW : HIGH;
+  if (pin == 6) return g_fobLockPin;
+  if (pin == 7) return g_fobUnlockPin;
   return HIGH;
 }
 
@@ -639,6 +650,81 @@ int main() {
      is past that, and a scheduler comparing timestamps the naive way would
      stop transmitting entirely rather than degrade.
   */
+  /*
+     The key fob buttons on D6 and D7.
+
+     Driven through the pins rather than the `fob` console command, because the
+     debounce and the edge detection are the whole feature -- a console command
+     bypasses both and would prove only that sendFob() can build a frame.
+  */
+  printf("\nthe key fob buttons\n");
+  {
+    // Traffic off, so the fob frame arrives on a silent bus.  This is the case
+    // the buttons are most useful in, and the one most easily broken.
+    console("sim off");
+    captured.clear(); byId.clear();
+    run(100);
+    ok(captured.empty(), "with the generator stopped the bus is silent");
+
+    g_fobLockPin = LOW;                       // press and hold lock
+    run(100);
+    std::vector<const Frame8 *> fob = framesOf(0x511);
+    ok(fob.size() == 1, "pressing D6 puts exactly one frame on 0x511");
+    ok(!fob.empty() && fob[0]->dlc == 3, "three bytes, as the fob frame declares");
+    ok(!fob.empty() && fob[0]->d[0] == 0x01, "byte 0 bit 0 is the lock code");
+
+    run(400);                                 // still held
+    ok(framesOf(0x511).size() == 1,
+       "holding it sends nothing further -- the press is an edge, not a level");
+
+    g_fobLockPin = HIGH;                      // release
+    run(100);
+    ok(framesOf(0x511).size() == 1, "and releasing it sends nothing either");
+
+    captured.clear(); byId.clear();
+    g_fobUnlockPin = LOW;
+    run(100);
+    fob = framesOf(0x511);
+    ok(fob.size() == 1, "pressing D7 sends its own frame");
+    ok(!fob.empty() && fob[0]->d[0] == 0x02, "byte 0 bit 1 is the unlock code");
+    ok(!fob.empty() && fob[0]->d[1] == 2, "and the rolling code advanced to the second press");
+    g_fobUnlockPin = HIGH;
+    run(100);
+
+    // Bounce: a contact chattering inside the debounce window is one press.
+    captured.clear(); byId.clear();
+    uint16_t before = sim::fobPresses;
+    for (int i = 0; i < 6; i++) {             // ~6 ms of chatter, well under 25
+      g_fobLockPin = (i % 2) ? HIGH : LOW;
+      run(1);
+    }
+    g_fobLockPin = LOW;
+    run(100);
+    ok(sim::fobPresses == (uint16_t)(before + 1),
+       "a bouncing contact is one press, not one per bounce");
+    g_fobLockPin = HIGH;
+    run(100);
+
+    // And the buttons keep working once the ambient traffic is back.
+    console("sim on");
+    captured.clear(); byId.clear();
+    g_fobUnlockPin = LOW;
+    run(100);
+    ok(!framesOf(0x511).empty(), "the fob still transmits with the generator running");
+    g_fobUnlockPin = HIGH;
+    run(60);
+
+    // 0x511 is not a scheduled message, so it must never appear on its own.
+    // Eight seconds, because 0x510 has a 7 s period and the point of the pair
+    // below is that one of these rows is scheduled and the other is not.
+    captured.clear(); byId.clear();
+    run(8000);
+    ok(framesOf(0x511).empty(),
+       "and 0x511 is never sent unprompted -- it is not in the table");
+    ok(!framesOf(0x510).empty(),
+       "while 0x510, the ambient KEY_FOB row, keeps its own schedule");
+  }
+
   printf("\nacross the millis() rollover\n");
   {
     g_millis = 0xFFFFF000UL;

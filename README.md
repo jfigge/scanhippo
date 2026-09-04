@@ -735,6 +735,31 @@ row lights up green while bytes 2–7 stay frozen beside it. A brake that jitter
 while released would be hidden along with the chatter and the test would silently
 measure nothing.
 
+**The key fob is two real buttons**, on D6 (lock) and D7 (unlock), each a bare
+switch to ground against the ATmega's internal pull-up — `INPUT_PULLUP`, so an
+unwired or broken pin rests released instead of floating and inventing presses.
+A press sends `0x511`: byte 0 is the button (`0x01` lock, `0x02` unlock), byte 1
+a rolling press count, and that is the whole frame.
+
+Three properties are deliberate. It fires on the **press edge**, so holding a
+button is one event rather than a frame per loop — the same as a real fob.
+It is **debounced at 25 ms**, above the ~15 ms a cheap panel button can chatter
+for and far below the ~150 ms floor of deliberate human repetition, so a bounce
+is one press and a fast double-press is still two. And it transmits **whether or
+not the ambient traffic is running**, which is the case the buttons are most
+wanted for: one frame arriving on an otherwise silent bus is the cleanest test
+of the sniffer grid there is.
+
+`0x511` is deliberately **not** in the PROGMEM table and deliberately **not**
+`0x510`. Not in the table because the table's contract is *id, DLC, period,
+behaviour* and a button has no period — keeping it out is what leaves the fifty
+ids, the 832 frames/s and the 18.3% all true. Not `0x510` because that row's
+byte 0 walks `1<<(seq&7)`, which takes the values `0x01` and `0x02` on its own:
+sharing the identifier would put phantom fob presses on the bus every seven
+seconds and make *did my button work?* unanswerable. `fob lock` / `fob unlock`
+on the console does the same thing from the keyboard, for a board with no
+buttons soldered on yet.
+
 `0x224` deliberately carries **no rolling counter**, even though the real Toyota
 frame at that address does. That behaviour lives in the counter category instead
 — `0x1A0`, `0x1A4`, `0x1A8`, frozen payloads with a counter nibble and a Toyota
@@ -752,6 +777,7 @@ library and `vin 4S4BSBNC4H3200001` is a 2017 that does not.
 
     help    sim on|off      dump    stats
     pause               pause 0A0      resume
+    fob lock            fob unlock
     brake 128           brake pot
     vin                 vin <17 chars>
 

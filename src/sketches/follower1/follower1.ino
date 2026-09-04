@@ -61,6 +61,13 @@
    fault that looks like data corruption rather than like a collision.  Merging
    them removes the conflict at its source rather than documenting it.
 
+   THE KEY FOB is two buttons rather than a generated message.  D6 sends a lock
+   press and D7 an unlock press, both on 0x511, both debounced, and both on the
+   press edge only -- holding a button is one event, exactly as a real fob
+   behaves.  They transmit whether or not the ambient traffic is running, which
+   is the case they are most useful in: one frame arriving on an otherwise
+   silent bus is the cleanest possible test of the sniffer grid.
+
    THE TRAFFIC IS OFF AT BOOT.  This node comes up as a plain ECM, so a bench
    session that only wants OBD-II gets a quiet bus.  Start the traffic with
    `sim on` here, or from the leader with `sim 0 1` -- service 08, test id 0x02,
@@ -86,6 +93,10 @@
               CS  -> D10, SI -> D11, SO -> D12, SCK -> D13, INT -> D2
      LED      D3 -> 220R -> LED anode, LED cathode -> GND
      Pot      10k linear.  Wiper -> A0, ends -> 5V and GND.
+     Buttons  D6 -> switch -> GND   key fob LOCK
+              D7 -> switch -> GND   key fob UNLOCK
+              No external resistors: both pins use the internal pull-up, so
+              the switch only ever has to short the pin to ground.
 
      Bus at 500 kbit/s, 11-bit identifiers, on a properly terminated pair.
 
@@ -105,6 +116,12 @@ const uint8_t CAN_CS_PIN  = 10;
 const uint8_t CAN_INT_PIN = 2;
 const uint8_t LED_PIN     = 3;
 const uint8_t BRAKE_PIN   = A0;
+
+// The key-fob buttons, wired to ground and held up by the ATmega's internal
+// pull-ups -- so an unwired pin reads HIGH (released) rather than floating and
+// inventing presses.  Active low: pressed is LOW.
+const uint8_t FOB_LOCK_PIN   = 6;
+const uint8_t FOB_UNLOCK_PIN = 7;
 
 // The WWZMDiB modules ship an 8 MHz crystal; the blue "niren" clones are
 // 16 MHz.  Getting this wrong does not fail loudly -- it produces a node that
@@ -187,10 +204,10 @@ struct MsgDef {
    interrupt-driven serial ring.  The table is read one row at a time into a
    stack copy, and only when a message comes due.
 
-   (Those figures are the generator on its own.  With the ECU folded in, the
-   whole sketch measures 1105 bytes of SRAM, 53%, 943 left, and 17116 bytes of
-   flash, 55% -- still five and a half times the stack margin the RAM-table
-   variant would have left.)
+   (Those figures are the generator on its own.  With the ECU and the fob
+   buttons folded in beside it, the whole sketch measures 1133 bytes of SRAM,
+   55%, 915 left, and 18092 bytes of flash, 58% -- still five and a half times
+   the stack margin the RAM-table variant would have left.)
 
    The DLCs are deliberately not all 8.  A grid that assumed eight bytes would
    look right on a bench where everything is eight bytes and then mis-render a
@@ -318,6 +335,44 @@ static const char KIND_NAMES[][8] PROGMEM = {
 #define BRAKE_DEADBAND 24
 #define BRAKE_ADC_MAX  1023
 
+/*
+   The key fob.
+
+   0x511 is NOT in the table above, and that is the design rather than an
+   oversight.  The table's contract is "id, DLC, period, behaviour", and a
+   button has no period -- it fires when a person presses it.  Keeping it out
+   means the whole table's arithmetic (fifty ids, 832 frames/s, 18.3% of the
+   bus) stays true, and `dump` still describes every scheduled message.
+
+   It is also deliberately not 0x510, the KEY_FOB row in the table.  That one
+   is ambient chatter whose byte 0 walks 1<<(seq&7) -- so it takes the values
+   0x01 and 0x02 on its own, which are exactly the lock and unlock codes below.
+   Sharing the identifier would put phantom button presses on the bus every
+   seven seconds and make "did my button work?" unanswerable.  0x511 is silent
+   until somebody presses something.
+
+   The press counter in byte 1 mirrors a real fob's rolling code, and it has
+   the same consequence as the counter category: the row never looks idle to a
+   noise filter.  That is wanted here -- two presses of the same button should
+   be two visible events, not one event and one frame the filter swallowed.
+*/
+#define FOB_ID          0x511
+#define FOB_DLC         3
+#define FOB_BIT_LOCK    0x01
+#define FOB_BIT_UNLOCK  0x02
+
+/*
+   Debounce, in milliseconds.
+
+   A tactile switch settles in 1-5 ms; a cheap panel button can bounce for 15.
+   25 ms covers both with margin and is still far below the ~150 ms floor of
+   deliberate human repetition, so it cannot swallow a genuine double press.
+   Without it one press puts a burst of identical frames on the wire, which is
+   indistinguishable from the chatter this whole node exists to help you filter
+   out.
+*/
+#define FOB_DEBOUNCE_MS 25
+
 // Brake-light bit, with hysteresis so it cannot chatter on the threshold.  A
 // real switch closes well before meaningful pressure builds, which is why this
 // is far below mid-travel: it gives a bit-level change to watch that leads the
@@ -367,6 +422,21 @@ uint32_t framesSent  = 0;
 uint32_t framesLost  = 0;            // controller refused; see tick()
 uint32_t tStart      = 0;
 uint8_t  cursor      = 0;            // round-robin scan position
+
+/*
+   Fob button state, one slot per button, indexed by the FOB_PINS order below.
+
+   Arrays and an index rather than a struct passed by reference: the Arduino
+   build inserts generated prototypes above everything the sketch declares, so
+   a function taking a locally-defined struct produces a prototype naming a type
+   the compiler has not met yet.  leader.ino needs a whole header to work around
+   that; two arrays and a uint8_t need nothing.
+*/
+static const uint8_t FOB_PINS[2] = { FOB_LOCK_PIN, FOB_UNLOCK_PIN };
+uint8_t  fobLastRead[2] = { HIGH, HIGH };
+uint8_t  fobStable[2]   = { HIGH, HIGH };
+uint32_t fobChanged[2]  = { 0, 0 };
+uint16_t fobPresses     = 0;          // rolling; byte 1 of the frame, and `stats`
 
 char    line[48];
 uint8_t lineLen = 0;
@@ -630,6 +700,63 @@ static void buildPayload(const MsgDef &d, MsgState &s, uint8_t *out) {
       break;
     }
   }
+}
+
+// ---------------------------------------------------------------- key fob
+
+/*
+   Put one fob event on the wire.
+
+   Sent whether or not the traffic generator is running, and that is deliberate.
+   The most useful thing this bench can show is a single fob frame arriving on
+   an otherwise silent bus -- press the button, watch exactly one row appear in
+   the sniffer grid.  Requiring `sim on` first would make the buttons look
+   broken on a quiet bus, which is the case they are most wanted for.
+*/
+static void sendFob(uint8_t bits) {
+  uint8_t payload[FOB_DLC];
+  fobPresses++;
+
+  payload[0] = bits;
+  payload[1] = (uint8_t)fobPresses;                  // the rolling code
+  payload[2] = signatureByte(FOB_ID, 2);
+
+  if (CAN.sendMsgBuf(FOB_ID, 0, FOB_DLC, payload) == CAN_OK) framesSent++;
+  else                                                       framesLost++;
+
+  Serial.print(F("fob "));
+  Serial.print((bits & FOB_BIT_LOCK) ? F("lock") : F("unlock"));
+  Serial.print(F(" -> 0x511 press "));
+  Serial.println((unsigned long)fobPresses);
+}
+
+/*
+   True once per press, on the falling edge and only after the reading has held
+   still for FOB_DEBOUNCE_MS.
+
+   Edge and not level: a held button is one event, not a frame every pass
+   through loop().  A real fob behaves the same way -- holding lock does not
+   transmit continuously.
+*/
+static bool fobEdge(uint8_t i) {
+  uint8_t reading = (uint8_t)digitalRead(FOB_PINS[i]);
+
+  if (reading != fobLastRead[i]) {
+    fobLastRead[i] = reading;
+    fobChanged[i]  = millis();
+  }
+
+  // Rollover-safe, same as tick(): millis() wraps every 49.7 days.
+  if ((uint32_t)(millis() - fobChanged[i]) > FOB_DEBOUNCE_MS && reading != fobStable[i]) {
+    fobStable[i] = reading;
+    return (fobStable[i] == LOW);            // the press, never the release
+  }
+  return false;
+}
+
+static void pollFob() {
+  if (fobEdge(0)) sendFob(FOB_BIT_LOCK);
+  if (fobEdge(1)) sendFob(FOB_BIT_UNLOCK);
 }
 
 // ---------------------------------------------------------------- schedule
@@ -997,6 +1124,9 @@ static void cmdDump() {
   Serial.print((unsigned long)BRAKE_DEADBAND);
   Serial.println(F(" of 1023"));
 
+  Serial.print(F("fob         0x511 on the buttons at D6 (lock) and D7 (unlock),"));
+  Serial.println(F(" unscheduled"));
+
   Serial.println();
   printMapHeader();
   for (uint8_t i = 0; i < MSG_COUNT; i++) printMapRow(i);
@@ -1037,6 +1167,14 @@ static void cmdStats() {
   Serial.print(F("lamp          "));
   Serial.println(lampOn ? F("on") : F("off"));
 
+  Serial.print(F("fob presses   "));
+  Serial.print((unsigned long)fobPresses);
+  Serial.print(F("  (D6 lock "));
+  Serial.print(fobStable[0] == LOW ? F("down") : F("up"));
+  Serial.print(F(", D7 unlock "));
+  Serial.print(fobStable[1] == LOW ? F("down") : F("up"));
+  Serial.println(F(")"));
+
   Serial.print(F("brake         "));
   if (brakeForce >= 0) {
     Serial.print(F("override "));
@@ -1060,6 +1198,7 @@ static void cmdHelp() {
   Serial.println(F("  resume           start again, re-staggered"));
   Serial.println(F("  pause  <id>      silence one id, hex, e.g. `pause 0A0`"));
   Serial.println(F("  resume <id>      bring it back"));
+  Serial.println(F("  fob lock|unlock  a key fob press, as if D6/D7 were pushed"));
   Serial.println(F("  brake <0-255>    override the pot from the keyboard"));
   Serial.println(F("  brake pot        hand it back to A0"));
   Serial.println(F("  vin              show the reported VIN"));
@@ -1121,6 +1260,16 @@ static void cmdSim(const char *arg) {
     return;
   }
   Serial.println(F("usage: sim | sim on | sim off"));
+}
+
+/*
+   The buttons from the keyboard, for a board that has none wired yet -- and the
+   only way the host suite can exercise the fob path, since it has no pins.
+*/
+static void cmdFob(const char *arg) {
+  if (arg && !strcmp(arg, "lock"))   { sendFob(FOB_BIT_LOCK);   return; }
+  if (arg && !strcmp(arg, "unlock")) { sendFob(FOB_BIT_UNLOCK); return; }
+  Serial.println(F("usage: fob lock | fob unlock"));
 }
 
 static void cmdBrake(const char *arg) {
@@ -1188,6 +1337,7 @@ static void handleLine(char *s) {
   if (!strcmp(cmd, "stats"))  { cmdStats();         return; }
   if (!strcmp(cmd, "pause"))  { cmdPause(a1, true); return; }
   if (!strcmp(cmd, "resume")) { cmdPause(a1, false); return; }
+  if (!strcmp(cmd, "fob"))    { cmdFob(a1);         return; }
   if (!strcmp(cmd, "brake"))  { cmdBrake(a1);       return; }
   if (!strcmp(cmd, "vin"))    { cmdVin(a1);         return; }
 
@@ -1216,6 +1366,13 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
   pinMode(CAN_INT_PIN, INPUT);
+
+  // INPUT_PULLUP, not INPUT: with nothing wired -- or a wire that falls off --
+  // a bare input floats and picks up mains hum as a stream of phantom presses.
+  // The internal pull-up makes released the resting state and lets the buttons
+  // be nothing more than a switch to ground.
+  pinMode(FOB_LOCK_PIN,   INPUT_PULLUP);
+  pinMode(FOB_UNLOCK_PIN, INPUT_PULLUP);
 
   // MCP_STDEXT, not MCP_ANY: MCP_ANY hard-disables the acceptance filters, and
   // this node has to ignore its own bus traffic while still hearing 0x7DF.
@@ -1268,6 +1425,7 @@ void setup() {
 */
 void loop() {
   pollConsole();
+  pollFob();
   pollBus();
   tp.poll(CAN);          // drives consecutive frames and the N_Bs timeout
   tick();
