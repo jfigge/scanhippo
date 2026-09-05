@@ -45,6 +45,15 @@ dependencies:
   # interface, so the tests never load a plugin.
   path_provider: ^2.1.6
 
+  # The macOS save and open panels for capture files. Same footing as
+  # path_provider above — BSD-3, first-party Flutter team, no commercial
+  # condition — and needed for the same reason: the app is sandboxed, so the
+  # only way it may write a file the user chose is to have the system's own
+  # panel hand it the grant. A path composed by hand cannot be written to.
+  # `CaptureStore` in lib/sniffer/capture_store.dart keeps it behind an
+  # interface, so the tests never load a plugin.
+  file_selector: ^1.0.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
