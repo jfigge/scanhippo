@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'byte_class.dart';
 import 'vin.dart';
 
 /// Which library a new tag is filed in.
@@ -108,8 +109,29 @@ class TagLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
-  final Map<String, Map<String, String>> _byVin = <String, Map<String, String>>{};
-  final Map<String, Map<String, String>> _byType = <String, Map<String, String>>{};
+  final Map<String, Map<String, String>> _byVin =
+      <String, Map<String, String>>{};
+  final Map<String, Map<String, String>> _byType =
+      <String, Map<String, String>>{};
+
+  /*
+     Manual byte classifications, filed at the same two scopes and with the same
+     precedence as the tags above.
+
+     Kept beside the tags rather than in a file of their own because they are
+     the same kind of knowledge about the same thing: a name and a set of column
+     behaviours are both what somebody worked out about one identifier on one
+     car, and losing half of that to a stale path would be worse than the one
+     extra map costs.
+
+     A null entry in the list means "no override at that byte" -- the classifier
+     keeps it. A shorter list than the frame is DLC just means the later bytes
+     were never overridden.
+  */
+  final Map<String, Map<String, List<ByteClass?>>> _classesByVin =
+      <String, Map<String, List<ByteClass?>>>{};
+  final Map<String, Map<String, List<ByteClass?>>> _classesByType =
+      <String, Map<String, List<ByteClass?>>>{};
 
   bool _loaded = false;
   bool get loaded => _loaded;
@@ -125,10 +147,16 @@ class TagLibrary extends ChangeNotifier {
     if (raw != null) {
       try {
         final data = jsonDecode(raw) as Map<String, dynamic>;
-        _scope = data['scope'] == 'vehicleType' ? TagScope.vehicleType : TagScope.vin;
+        _scope = data['scope'] == 'vehicleType'
+            ? TagScope.vehicleType
+            : TagScope.vin;
         _lastVin = data['lastVin'] as String?;
         _read(data['byVin'], _byVin);
         _read(data['byType'], _byType);
+        // Absent in a version 1 file, which is not an error: it means nobody
+        // had overridden a classification before this version existed.
+        _readClasses(data['classesByVin'], _classesByVin);
+        _readClasses(data['classesByType'], _classesByType);
       } on FormatException {
         // A corrupt file is not worth crashing over, and not worth deleting
         // either: leaving it in place means somebody can still open it and
@@ -152,6 +180,29 @@ class TagLibrary extends ChangeNotifier {
     });
   }
 
+  static void _readClasses(
+    Object? source,
+    Map<String, Map<String, List<ByteClass?>>> into,
+  ) {
+    if (source is! Map) return;
+    source.forEach((key, value) {
+      if (key is! String || value is! Map) return;
+      final rows = <String, List<ByteClass?>>{};
+      value.forEach((id, list) {
+        if (id is! String || list is! List) return;
+        // A class name this version does not know reads as no override rather
+        // than as a failure: a file written by a later build loses one column,
+        // not the library.
+        final classes = list.map(byteClassFromJson).toList();
+        while (classes.isNotEmpty && classes.last == null) {
+          classes.removeLast();
+        }
+        if (classes.isNotEmpty) rows[id] = classes;
+      });
+      if (rows.isNotEmpty) into[key] = rows;
+    });
+  }
+
   /// The tag to show for [id], VIN library first.
   String? tagFor(VehicleIdentity? vehicle, int id) {
     if (vehicle == null) return null;
@@ -172,7 +223,12 @@ class TagLibrary extends ChangeNotifier {
   String? inheritedTag(VehicleIdentity? vehicle, int id) =>
       vehicle == null ? null : _byType[vehicle.typeKey]?[_idKey(id)];
 
-  void setTag(VehicleIdentity? vehicle, int id, String tag, {required TagScope at}) {
+  void setTag(
+    VehicleIdentity? vehicle,
+    int id,
+    String tag, {
+    required TagScope at,
+  }) {
     if (vehicle == null) return;
     final key = _idKey(id);
     final trimmed = tag.trim();
@@ -185,6 +241,58 @@ class TagLibrary extends ChangeNotifier {
     } else {
       (book[bookKey] ??= <String, String>{})[key] = trimmed;
     }
+
+    _lastVin = vehicle.vin;
+    _save();
+    notifyListeners();
+  }
+
+  /// The manual class for one byte position, VIN library first.
+  ///
+  /// Resolved per byte rather than per identifier so a VIN-scoped correction to
+  /// byte 6 does not silently discard the vehicle-type knowledge about bytes
+  /// 0 to 5.
+  ByteClass? classFor(VehicleIdentity? vehicle, int id, int index) {
+    if (vehicle == null) return null;
+    final key = _idKey(id);
+    return _at(_classesByVin[vehicle.vin]?[key], index) ??
+        _at(_classesByType[vehicle.typeKey]?[key], index);
+  }
+
+  /// True when this car has its own class for [index] of [id].
+  bool isClassOverride(VehicleIdentity? vehicle, int id, int index) =>
+      vehicle != null &&
+      _at(_classesByVin[vehicle.vin]?[_idKey(id)], index) != null;
+
+  static ByteClass? _at(List<ByteClass?>? list, int index) =>
+      (list != null && index >= 0 && index < list.length) ? list[index] : null;
+
+  void setClass(
+    VehicleIdentity? vehicle,
+    int id,
+    int index,
+    ByteClass? c, {
+    required TagScope at,
+  }) {
+    if (vehicle == null || index < 0 || index > 7) return;
+    final key = _idKey(id);
+    final book = at == TagScope.vin ? _classesByVin : _classesByType;
+    final bookKey = at == TagScope.vin ? vehicle.vin : vehicle.typeKey;
+
+    final rows = book[bookKey] ??= <String, List<ByteClass?>>{};
+    final list = rows[key] ??= <ByteClass?>[];
+    while (list.length <= index) {
+      list.add(null);
+    }
+    list[index] = c;
+    while (list.isNotEmpty && list.last == null) {
+      list.removeLast();
+    }
+
+    // An identifier with no overrides left leaves no trace behind: the file is
+    // meant to be readable, and a page of empty arrays is not.
+    if (list.isEmpty) rows.remove(key);
+    if (rows.isEmpty) book.remove(bookKey);
 
     _lastVin = vehicle.vin;
     _save();
@@ -213,13 +321,32 @@ class TagLibrary extends ChangeNotifier {
       ? id.toRadixString(16).toUpperCase().padLeft(3, '0')
       : id.toRadixString(16).toUpperCase().padLeft(8, '0');
 
-  String toJson() => const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
-        'version': 1,
+  String toJson() =>
+      const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+        'version': 2,
         'scope': _scope == TagScope.vehicleType ? 'vehicleType' : 'vin',
         if (_lastVin != null) 'lastVin': _lastVin,
         'byVin': _byVin,
         'byType': _byType,
+        if (_classesByVin.isNotEmpty) 'classesByVin': _encode(_classesByVin),
+        if (_classesByType.isNotEmpty) 'classesByType': _encode(_classesByType),
       });
+
+  /// Class names spelled out, so the file stays something a person can open and
+  /// correct by hand. An index would make that guesswork.
+  static Map<String, Map<String, List<String?>>> _encode(
+    Map<String, Map<String, List<ByteClass?>>> book,
+  ) => book.map(
+    (k, rows) => MapEntry(
+      k,
+      rows.map(
+        (id, list) => MapEntry(
+          id,
+          list.map((c) => c == null ? null : byteClassToJson(c)).toList(),
+        ),
+      ),
+    ),
+  );
 
   /*
      Saves are coalesced.

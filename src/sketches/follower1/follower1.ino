@@ -18,13 +18,13 @@
        trips up testers that wait forever for a reply that is never coming.
 
    AS A VEHICLE it generates ambient traffic.  The scanner's sniffer grid
-   claims that a manual noise filter can strip the chatter off a CAN bus and
-   leave the one message that answered the brake pedal.  That claim cannot be
-   tested against a mock ECU that speaks only when spoken to -- the grid's
-   whole problem is traffic nobody asked for.  So this node produces it: fifty
-   distinct identifiers on their own intervals, phase-staggered so frames
-   interleave rather than arriving in bursts, across five behaviours chosen
-   because each one lands differently on the filter:
+   claims it can strip the chatter off a CAN bus and leave the one message that
+   answered the brake pedal.  That claim cannot be tested against a mock ECU
+   that speaks only when spoken to -- the grid's whole problem is traffic nobody
+   asked for.  So this node produces it: fifty-two distinct identifiers on their
+   own intervals, phase-staggered so frames interleave rather than arriving in
+   bursts, across seven behaviours chosen because each one lands differently on
+   the grid:
 
      static     ten ids whose payload never moves.  These MUST survive the
                 filter.  If one of them disappears, the filter is broken.
@@ -32,15 +32,40 @@
                 middle: they are not chatter, but they will eventually move and
                 be hidden, which is a property worth seeing rather than
                 discovering on a car.
-     fast       twenty ids where every byte changes on every frame.  This is
-                the chatter.  All twenty must drain away.
+     fast       fourteen ids where every byte changes on every frame, and
+                changes to a value with no relation to the last one.  This is
+                the chatter.  All fourteen must drain away.
+     smooth     six ids whose first four bytes sweep and whose last four are
+                frozen.  These exist because the grid tells a sensor from a
+                checksum by STEP SIZE rather than by range: a wheel speed has
+                inertia behind it and moves in small increments, a checksum has
+                nothing behind it and lands anywhere.  A bench where every fast
+                byte was uniform noise could not tell whether that test worked,
+                because both halves of it would look the same.
      counter    three ids that are otherwise static, but carry a rolling
-                counter and a checksum.  These are the filter's blind spot and
-                they are here to prove the blind spot exists: nothing on the
-                vehicle is happening, and the row never looks idle.
+                counter and a checksum.  These were the old noise filter's blind
+                spot -- nothing on the vehicle is happening and the row never
+                looks idle -- and they are kept to prove the per-byte classifier
+                sees through what the filter could not.
+     heart      two ids carrying four behaviours in ONE frame: a sweeping value,
+                a rolling code, four frozen bytes, a nibble counter and a real
+                checksum.  This is the case the whole per-byte design exists
+                for, and no other category can produce it: a message-level
+                verdict has one answer to give and is wrong about most of the
+                row whichever way it gives it.
      event      five ids that appear every few seconds, first one at t+1.4s and
                 the last not until t+7.2s, so the grid has to cope with a row
                 that turns up long after the session started.
+
+   WHY THE COUNTER IDS ARE SLOW.  They transmit at 1.2 to 2 seconds where a
+   real one runs at 50 Hz, and that is a deliberate bench compromise rather than
+   realism.  The leader's sniffer collapses on change and rate limits twice --
+   25 ms between any two lines, 200 ms per identifier -- so with a couple of
+   dozen identifiers permanently dirty the round robin hands each of them a line
+   about every 500 ms.  A counter transmitting at 50 Hz reaches the app having
+   advanced by twenty-odd and wrapped somewhere in the middle, and no test for
+   "steps by one" could see it.  A period longer than that cycle means every
+   frame is sent.  On a real car the decimation is still there; see the README.
 
    Plus the one that matters:
 
@@ -181,7 +206,9 @@ enum Kind : uint8_t {
   KFast,         // every byte changes on every frame -- this is the chatter
   KCounter,      // static, plus a rolling counter and a checksum
   KEvent,        // appears rarely, and moves when it does
-  KBrake         // the pot on A0, in a continuously transmitted frame
+  KBrake,        // the pot on A0, in a continuously transmitted frame
+  KSmooth,       // sensors that sweep -- the checksum test's other half
+  KHeartbeat     // every interesting behaviour at once, in one frame
 };
 
 struct MsgDef {
@@ -204,10 +231,11 @@ struct MsgDef {
    interrupt-driven serial ring.  The table is read one row at a time into a
    stack copy, and only when a message comes due.
 
-   (Those figures are the generator on its own.  With the ECU and the fob
-   buttons folded in beside it, the whole sketch measures 1133 bytes of SRAM,
-   55%, 915 left, and 18092 bytes of flash, 58% -- still five and a half times
-   the stack margin the RAM-table variant would have left.)
+   (Those two figures are the generator on its own, measured when the table held
+   fifty rows.  With the ECU and the fob buttons folded in beside it and the
+   table now at fifty-two, the whole sketch measures 1157 bytes of SRAM, 56%,
+   891 left, and 18848 bytes of flash, 61% -- still more than five times the
+   stack margin the RAM-table variant would have left.)
 
    The DLCs are deliberately not all 8.  A grid that assumed eight bytes would
    look right on a bench where everything is eight bytes and then mis-render a
@@ -245,12 +273,6 @@ static const MsgDef TABLE[] PROGMEM = {
   //    put wheel speeds and steering on 10-20 ms and the torque and airflow
   //    frames on 50, which is why these are not all the same rate: a filter
   //    that only coped with one period would look correct here.
-  { 0x0A0, 8,   20, KFast,    "WHEEL_SPD_FL"   },
-  { 0x0A1, 8,   20, KFast,    "WHEEL_SPD_FR"   },
-  { 0x0A2, 8,   20, KFast,    "WHEEL_SPD_RL"   },
-  { 0x0A3, 8,   20, KFast,    "WHEEL_SPD_RR"   },
-  { 0x0B0, 8,   20, KFast,    "ENGINE_RPM"     },
-  { 0x0B4, 8,   20, KFast,    "VEHICLE_SPEED"  },
   { 0x0B8, 8,   20, KFast,    "THROTTLE_POS"   },
   { 0x0C0, 8,   20, KFast,    "STEER_ANGLE"    },
   { 0x0C4, 8,   50, KFast,    "STEER_TORQUE"   },
@@ -266,13 +288,62 @@ static const MsgDef TABLE[] PROGMEM = {
   { 0x150, 8,   50, KFast,    "ACCEL_PEDAL"    },
   { 0x160, 6,  100, KFast,    "CRUISE_STATE"   },
 
-  // -- counter + checksum: the known failure mode, on purpose.  Bytes 0..5 are
-  //    frozen, byte 6's low nibble counts 0-15 on every frame, byte 7 is the
-  //    checksum that follows it.  Nothing on the vehicle is happening and the
-  //    row never stops moving.
-  { 0x1A0, 8,   20, KCounter, "ABS_COUNTED"    },
-  { 0x1A4, 8,   50, KCounter, "EPS_COUNTED"    },
-  { 0x1A8, 8,  100, KCounter, "ACC_COUNTED"    },
+  // -- smooth: sensors that sweep rather than jump.  Bytes 0..3 are four
+  //    triangles at unrelated rates and bytes 4..7 are frozen, so one frame
+  //    carries four continuous columns and four constants.
+  //
+  //    These were KFast until the classifier arrived, and the change is the
+  //    point: uniform noise and a physically-constrained sensor are told apart
+  //    by *step size*, and a bench where every fast byte was uniform noise
+  //    could not tell whether that test worked.  A wheel speed does not jump
+  //    from 5 km/h to 200 and back between two frames; random bytes do.
+  { 0x0A0, 8,   20, KSmooth,  "WHEEL_SPD_FL"   },
+  { 0x0A1, 8,   20, KSmooth,  "WHEEL_SPD_FR"   },
+  { 0x0A2, 8,   20, KSmooth,  "WHEEL_SPD_RL"   },
+  { 0x0A3, 8,   20, KSmooth,  "WHEEL_SPD_RR"   },
+  { 0x0B0, 8,   20, KSmooth,  "ENGINE_RPM"     },
+  { 0x0B4, 8,   20, KSmooth,  "VEHICLE_SPEED"  },
+
+  /*
+     -- counter + checksum: the old noise filter's known failure mode, kept.
+     Bytes 0..5 are frozen, byte 6's low nibble counts 0-15 on every frame,
+     byte 7 is the checksum that follows it.  Nothing on the vehicle is
+     happening and the row never stops moving.
+
+     THE PERIODS ARE SLOW ON PURPOSE, and they used to be 20, 50 and 100 ms.
+     The board's sniffer collapses on change and rate limits twice -- 25 ms
+     between any two lines, 200 ms per identifier -- so with a couple of dozen
+     identifiers permanently dirty the round robin hands each of them a line
+     roughly every 500 ms.  A counter transmitting at 50 Hz therefore reaches
+     the app having advanced by twenty-odd, wrapped somewhere in the middle,
+     and no test for "steps by one" could ever see it.  A period longer than
+     that cycle means the identifier is dirty at most once per visit, so every
+     frame is sent and the counter arrives as the counter it is.
+
+     This is a bench fixture, not a fix: a real car's counter still transmits
+     at 50-100 Hz and still arrives decimated.  See the README.
+  */
+  { 0x1A0, 8, 1200, KCounter, "ABS_COUNTED"    },
+  { 0x1A4, 8, 1600, KCounter, "EPS_COUNTED"    },
+  { 0x1A8, 8, 2000, KCounter, "ACC_COUNTED"    },
+
+  /*
+     -- the heartbeat.  One frame carrying four different behaviours at once,
+     which is the case the whole per-byte classifier exists for and the one
+     thing the categories above cannot produce between them.
+
+     Modelled on a lock-state heartbeat: byte 0 a slowly sweeping value, byte 1
+     a rolling code, bytes 2..5 fixed, byte 6 a nibble counter, byte 7 the
+     checksum over all of it.
+
+     Byte 1 is why the rolling code is there at all.  An additive checksum over
+     an otherwise frozen payload moves by exactly the same +1 as the counter it
+     is protecting -- which is what 0x1A0 above does, and why that frame's
+     byte 7 reads as a *counter* rather than a checksum.  A checksum only looks
+     like a checksum when something underneath it is genuinely moving.
+  */
+  { 0x1B0, 8, 1400, KHeartbeat, "LOCK_STATE"   },
+  { 0x1B4, 8, 2600, KHeartbeat, "IMMO_STATE"   },
 
   // -- event: rows that arrive late.  Periods are mutually prime-ish so they
   //    do not settle into a pattern that looks periodic to the eye.
@@ -289,7 +360,7 @@ static const MsgDef TABLE[] PROGMEM = {
 const uint8_t MSG_COUNT = (uint8_t)(sizeof(TABLE) / sizeof(TABLE[0]));
 
 static const char KIND_NAMES[][8] PROGMEM = {
-  "static", "slow", "fast", "counter", "event", "brake"
+  "static", "slow", "fast", "counter", "event", "brake", "smooth", "heart"
 };
 
 // ---------------------------------------------------------------- tuning
@@ -298,6 +369,24 @@ static const char KIND_NAMES[][8] PROGMEM = {
 // moved on every transmission would be indistinguishable from the fast group,
 // and the whole point of this category is that it sits still for a while.
 #define SLOW_STEP_MS 3000UL
+
+/*
+   How finely a KSmooth value is quantised, and how long each byte takes to
+   sweep the full range and back.
+
+   40 ms a step with a few hundred steps to a sweep means the byte moves about
+   one count at a time on the wire -- which is the property being modelled.  The
+   app does not see the wire, though: it sees the sniffer feed, which hands each
+   busy identifier a line roughly every 500 ms.  Sixteen seconds for the fastest
+   sweep is 510 counts in 16 s, so about 19 counts between two lines the app
+   actually receives -- comfortably inside what a physical quantity can do, and
+   nowhere near the 85 that two independent random bytes average.
+
+   Four unrelated sweep lengths so the four columns of one frame do not move
+   together and read as one wide value.
+*/
+#define SMOOTH_STEP_MS 40UL
+static const uint16_t SMOOTH_SWEEP[4] = { 400, 500, 650, 850 };
 
 // A slow value sweeps up and back over this many steps -- 40 x 3 s = a
 // two-minute round trip, slow enough to watch and short enough to see finish.
@@ -311,7 +400,8 @@ static const char KIND_NAMES[][8] PROGMEM = {
    all fifty at t=0 and then in periodic clumps forever after.
 
    379 is prime and divides none of the periods in the table (10, 20, 50, 100,
-   200, 500, 1000, 3000, 4000, 5000, 7000, 11000), so within any one period the
+   200, 500, 1000, 1200, 1400, 1600, 2000, 2600, 3000, 4000, 5000, 7000,
+   11000), so within any one period the
    offsets are a full cyclic walk and no two messages of the same period can
    collide.  Change a period to a multiple of 379 and that guarantee is gone --
    test_simulator.cpp asserts on the resulting burst size, so it would be
@@ -685,6 +775,37 @@ static void buildPayload(const MsgDef &d, MsgState &s, uint8_t *out) {
       if (d.dlc > 1) out[1] = s.seq;
       s.seq++;
       break;
+
+    case KSmooth: {
+      // Bytes 0..3 sweep, bytes 4..7 hold. Skewed by identifier and position so
+      // four wheel speeds are four different-looking rows rather than one row
+      // printed four times.
+      for (uint8_t b = 0; b < d.dlc; b++) out[b] = signatureByte(d.id, b);
+      const uint32_t step = millis() / SMOOTH_STEP_MS;
+      for (uint8_t b = 0; b < 4 && b < d.dlc; b++) {
+        const uint16_t sweep = SMOOTH_SWEEP[b];
+        out[b] = triangle8(step + (uint32_t)d.id * (b + 1u), sweep);
+      }
+      break;
+    }
+
+    case KHeartbeat: {
+      // Constant, continuous, counter and checksum, in that order of column.
+      for (uint8_t b = 0; b < d.dlc; b++) out[b] = signatureByte(d.id, b);
+      out[0] = triangle8((millis() + (uint32_t)d.id * 37UL) / SLOW_STEP_MS,
+                         SLOW_SWEEP_STEPS);
+      // The rolling code. Without something genuinely moving under it the
+      // checksum below would track the counter by exactly one and classify as
+      // a counter -- see the table.
+      s.rng  = lcg(s.rng);
+      out[1] = (uint8_t)(s.rng >> 8);
+
+      uint8_t cbyte = (uint8_t)(d.dlc - 2);
+      out[cbyte] = (uint8_t)((signatureByte(d.id, cbyte) & 0xF0) | (s.seq & 0x0F));
+      out[d.dlc - 1] = toyotaChecksum(d.id, out, d.dlc);
+      s.seq = (uint8_t)((s.seq + 1) & 0x0F);
+      break;
+    }
 
     case KBrake: {
       // Byte 0 pressure, byte 1 bit 0 the lamp, the rest a fixed signature.

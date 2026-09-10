@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../ble/leader_link.dart';
+import '../sniffer/byte_class.dart';
 import '../sniffer/capture.dart';
 import '../sniffer/capture_store.dart';
 import '../sniffer/frame_table.dart';
@@ -12,8 +13,9 @@ import '../sniffer/sniff_event.dart';
 import '../sniffer/tag_library.dart';
 import '../sniffer/vin.dart';
 import '../theme.dart';
+import 'id_detail_page.dart';
 
-/// The CAN sniffer grid — one row per message ID, updated in place.
+/// The CAN sniffer grid — one row per distinct payload a message ID has held.
 ///
 /// A reverse-engineering tool rather than a diagnostic one: it exists so that
 /// somebody can quieten the bus, press a pedal, and see which ID answered. It
@@ -24,7 +26,7 @@ import '../theme.dart';
 /// over BLE. In replay it is fed by a capture file instead, and the feed is
 /// disconnected — see [_enterReplay]. Both push the same [SniffEvent]s into
 /// the same [FrameTable], which is what makes replay behave identically to
-/// live: same row aggregation, same tags, same noise filter.
+/// live: same row aggregation, same tags, same class filters.
 ///
 /// REPLAY NEVER TRANSMITS. A capture file is a record of a car, not a script
 /// for one. Nothing on the replay path reaches [LeaderLink] at all, beyond
@@ -87,6 +89,11 @@ class _SnifferPageState extends State<SnifferPage> {
   void initState() {
     super.initState();
     _sub = widget.link.sniffEvents.listen(_onLiveEvent);
+    // Manual classifications come from the library for whichever car is
+    // identified. The table is handed a lookup rather than the library itself,
+    // so it stays free of vehicles and storage.
+    _table.overrideLookup = (id, index) =>
+        widget.tags.classFor(_vehicle, id, index);
     _table.addListener(_onModel);
     _recorder.addListener(_onModel);
     widget.link.addListener(_onModel);
@@ -112,6 +119,12 @@ class _SnifferPageState extends State<SnifferPage> {
 
   void _onModel() {
     if (!mounted) return;
+    final vin = _vehicle?.vin;
+    if (vin != _seededVin) {
+      // Set first: reapplyOverrides notifies, which lands back here.
+      _seededVin = vin;
+      _table.reapplyOverrides();
+    }
     setState(() {});
     _ensureRepainting();
   }
@@ -129,7 +142,7 @@ class _SnifferPageState extends State<SnifferPage> {
     if (_repaint != null) return;
     _repaint = Timer.periodic(const Duration(milliseconds: 50), (t) {
       final last = _table.lastChange;
-      if (last == null || DateTime.now().difference(last) > fade) {
+      if (last == null || _now.difference(last) > fade) {
         t.cancel();
         _repaint = null;
       }
@@ -157,6 +170,24 @@ class _SnifferPageState extends State<SnifferPage> {
       decodeVin(widget.link.vin ?? widget.tags.lastVin);
 
   bool get _replaying => _player != null;
+
+  /*
+     Now, as the grid understands it.
+
+     During replay that is the capture's own clock, not the wall clock.  The
+     grid ages payload states out and fades cells on a timer, and a replay
+     delivers an hour of bus traffic in whatever wall time the playback takes --
+     so measuring either against the wall would make a replayed row age at a
+     completely different rate from the live row it is a recording of.  Seek
+     makes it starker still: it re-pushes thousands of records as fast as the
+     loop runs, in no wall time at all.
+  */
+  DateTime get _now => _player?.streamNow ?? DateTime.now();
+
+  /// The VIN the table's manual classifications are currently seeded from.
+  /// Re-seeding on any other change would undo overrides made without a VIN,
+  /// which cannot be persisted and live only in the table.
+  String? _seededVin;
 
   // ---------------------------------------------------------------- capture
 
@@ -233,7 +264,12 @@ class _SnifferPageState extends State<SnifferPage> {
     // moment. They do not belong under a replay banner.
     _table.clear();
 
-    final player = ReplayPlayer(capture: capture, sink: _table.handle);
+    final player = ReplayPlayer(
+      capture: capture,
+      // The record's own moment in the capture, not the moment it is being
+      // delivered — see [_now] and ReplaySink.
+      sink: (event, at) => _table.handle(event, now: at),
+    );
     player.addListener(_onModel);
     setState(() => _player = player);
     player.play();
@@ -274,7 +310,8 @@ class _SnifferPageState extends State<SnifferPage> {
   @override
   Widget build(BuildContext context) {
     final p = ScanPalette.of(context);
-    final rows = _table.visible;
+    final now = _now;
+    final rows = _table.rowsAt(now);
     final player = _player;
 
     return Scaffold(
@@ -286,12 +323,16 @@ class _SnifferPageState extends State<SnifferPage> {
         backgroundColor: _replaying ? p.warn : null,
         foregroundColor: _replaying ? Colors.white : null,
         bottom: PreferredSize(
-          preferredSize: Size.fromHeight(_replaying ? 96 : 48),
+          // Two bars, because the class filters are the primary control on
+          // this screen and would otherwise be scrolled off the side of it by
+          // the capture buttons.
+          preferredSize: Size.fromHeight(_replaying ? 138 : 90),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (player != null) _replayBanner(p, player),
               _toolbar(p),
+              _filterBar(p),
             ],
           ),
         ),
@@ -327,7 +368,7 @@ class _SnifferPageState extends State<SnifferPage> {
                   children: [
                     _header(p),
                     Divider(height: 1, color: p.rule),
-                    Expanded(child: _grid(p, rows)),
+                    Expanded(child: _grid(p, rows, now)),
                   ],
                 ),
               ),
@@ -416,8 +457,9 @@ class _SnifferPageState extends State<SnifferPage> {
                 ),
               ),
               Text(
-                _clock(Duration(
-                    milliseconds: (_scrubbing ?? at.toDouble()).round())),
+                _clock(
+                  Duration(milliseconds: (_scrubbing ?? at.toDouble()).round()),
+                ),
                 style: TextStyle(fontFamily: kMono, fontSize: 12, color: p.ink),
               ),
               Expanded(
@@ -443,8 +485,14 @@ class _SnifferPageState extends State<SnifferPage> {
                   ),
                 ),
               ),
-              Text(_clock(player.duration),
-                  style: TextStyle(fontFamily: kMono, fontSize: 12, color: p.muted)),
+              Text(
+                _clock(player.duration),
+                style: TextStyle(
+                  fontFamily: kMono,
+                  fontSize: 12,
+                  color: p.muted,
+                ),
+              ),
             ],
           ),
         ),
@@ -453,7 +501,9 @@ class _SnifferPageState extends State<SnifferPage> {
   }
 
   Widget _toolbar(ScanPalette p) {
-    final hidden = _table.hiddenCount;
+    final now = _now;
+    final rows = _table.rowsAt(now).length;
+    final suppressed = _table.suppressedAt(now);
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -462,40 +512,78 @@ class _SnifferPageState extends State<SnifferPage> {
         children: [
           _sourceChip(p),
           const SizedBox(width: 8),
-          Text(
-            '${_table.rowCount} id${_table.rowCount == 1 ? '' : 's'}'
-            '${hidden > 0 ? ',  $hidden hidden' : ''}',
-            style: TextStyle(fontFamily: kMono, fontSize: 12, color: p.muted),
-          ),
-          const SizedBox(width: 24),
-
-          // The noise filter. Labelled for what it does to the grid rather than
-          // for what it does to the data, because what it does to the grid is
-          // the whole workflow.
-          Switch(
-            value: _table.hideChanging,
-            onChanged: (v) => _table.hideChanging = v,
-          ),
-          const SizedBox(width: 6),
           Tooltip(
-            message: 'While this is on, any message whose bytes move is hidden, '
-                'so the constant chatter drains away.\n'
-                'Turn it off and the hidden rows stay hidden — that is the '
-                'point: now press the pedal and watch what appears.\n'
-                'Restore brings them all back.',
-            child: Text('Hide changing messages',
-                style: TextStyle(fontSize: 13, color: p.inkSoft)),
+            message:
+                'A row is one distinct payload an identifier has been seen '
+                'holding. Two that differ only in bytes you have hidden are the '
+                'same row, so hiding a behaviour collapses them together.',
+            child: Text(
+              '${_table.idCount} id${_table.idCount == 1 ? '' : 's'}'
+              ',  $rows row${rows == 1 ? '' : 's'}'
+              '${suppressed > 0 ? ',  $suppressed collapsed' : ''}',
+              style: TextStyle(fontFamily: kMono, fontSize: 12, color: p.muted),
+            ),
           ),
-          const SizedBox(width: 16),
-          TextButton.icon(
-            onPressed: hidden == 0 ? null : _table.restoreHidden,
-            icon: const Icon(Icons.undo, size: 16),
-            label: Text(hidden == 0 ? 'Restore hidden' : 'Restore hidden ($hidden)'),
-          ),
-          const SizedBox(width: 24),
+          const SizedBox(width: 20),
           _captureControls(p),
           const SizedBox(width: 28),
           _vehicleChip(p),
+        ],
+      ),
+    );
+  }
+
+  /*
+     The class filters, one chip per behaviour.
+
+     Chips rather than a master switch with classes under it, and lit means
+     shown.  Nothing is hidden until the user hides it, which is the opposite of
+     the old noise filter and is the point of the rewrite: the previous control
+     was something you switched on to drain the bus, and its failure mode was
+     draining away the row you were looking for.
+
+     The workflow this is for is subtractive.  Watch for a few seconds; switch
+     off the behaviours that have already explained themselves; press the
+     control on the car.  What answers either stops matching its own
+     classification -- and is forced back on screen for three seconds whatever
+     these chips say -- or takes a value that puts it in a class you have left
+     showing.
+  */
+  Widget _filterBar(ScanPalette p) {
+    final counts = _table.classCounts();
+    final anyHidden = _table.hiddenClasses.isNotEmpty;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final c in ByteClass.values) ...[
+            Tooltip(
+              message:
+                  '${c.label} — ${c.explanation}\n\n'
+                  '${counts[c]} byte column${counts[c] == 1 ? '' : 's'} on this '
+                  'bus read as ${c.label} right now.',
+              child: FilterChip(
+                label: Text(
+                  '${c.label}  ${counts[c]}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                showCheckmark: false,
+                selected: !_table.isHidden(c),
+                onSelected: (shown) => _table.toggleClass(c, !shown),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          TextButton.icon(
+            onPressed: anyHidden ? _table.showAllClasses : null,
+            icon: const Icon(Icons.undo, size: 16),
+            label: const Text('Show all'),
+          ),
         ],
       ),
     );
@@ -510,18 +598,23 @@ class _SnifferPageState extends State<SnifferPage> {
         children: [
           Icon(Icons.history, size: 18, color: p.warn),
           const SizedBox(width: 6),
-          Text('REPLAY',
-              style: TextStyle(
-                fontFamily: kMono,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: p.warn,
-              )),
+          Text(
+            'REPLAY',
+            style: TextStyle(
+              fontFamily: kMono,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: p.warn,
+            ),
+          ),
         ],
       );
     }
-    return Icon(widget.link.sniffing ? Icons.sensors : Icons.sensors_off,
-        size: 18, color: widget.link.sniffing ? p.accent : p.muted);
+    return Icon(
+      widget.link.sniffing ? Icons.sensors : Icons.sensors_off,
+      size: 18,
+      color: widget.link.sniffing ? p.accent : p.muted,
+    );
   }
 
   /// Record, open a capture, and whatever is left unsaved.
@@ -536,16 +629,16 @@ class _SnifferPageState extends State<SnifferPage> {
           message: _replaying
               ? 'Return to live before recording.'
               : recording
-                  ? 'Stop, and save what was recorded.'
-                  : 'Record every frame as it arrives, to a CSV file.',
+              ? 'Stop, and save what was recorded.'
+              : 'Record every frame as it arrives, to a CSV file.',
           child: TextButton.icon(
             // Recording a replay would produce a copy of a file, so the two
             // modes are exclusive rather than merely discouraged.
             onPressed: _replaying
                 ? null
                 : recording
-                    ? _stopRecording
-                    : _startRecording,
+                ? _stopRecording
+                : _startRecording,
             icon: Icon(
               recording ? Icons.stop_circle : Icons.fiber_manual_record,
               size: 16,
@@ -554,7 +647,7 @@ class _SnifferPageState extends State<SnifferPage> {
             label: Text(
               recording
                   ? 'Stop  ${_clock(_recorder.elapsed())}  '
-                      '(${_recorder.frameCount})'
+                        '(${_recorder.frameCount})'
                   : 'Record',
               style: TextStyle(
                 fontFamily: recording ? kMono : null,
@@ -569,7 +662,7 @@ class _SnifferPageState extends State<SnifferPage> {
           message: recording
               ? 'Stop the recording first.'
               : 'Play a saved capture into this grid. Nothing is transmitted '
-                  'to the car — replay drives the view and only the view.',
+                    'to the car — replay drives the view and only the view.',
           child: TextButton.icon(
             onPressed: recording ? null : _openReplay,
             icon: const Icon(Icons.play_circle_outline, size: 16),
@@ -579,13 +672,16 @@ class _SnifferPageState extends State<SnifferPage> {
         if (unsaved != null) ...[
           const SizedBox(width: 8),
           Tooltip(
-            message: '${unsaved.frameCount} frames recorded and not yet '
+            message:
+                '${unsaved.frameCount} frames recorded and not yet '
                 'written to a file.',
             child: TextButton.icon(
               onPressed: _saveUnsaved,
               icon: Icon(Icons.save_outlined, size: 16, color: p.warn),
-              label: Text('Save capture (${unsaved.frameCount})',
-                  style: TextStyle(color: p.warn, fontWeight: FontWeight.w600)),
+              label: Text(
+                'Save capture (${unsaved.frameCount})',
+                style: TextStyle(color: p.warn, fontWeight: FontWeight.w600),
+              ),
             ),
           ),
           IconButton(
@@ -604,17 +700,25 @@ class _SnifferPageState extends State<SnifferPage> {
     return Tooltip(
       message: v == null
           ? 'Tagging needs a VIN. Settings can read one over mode 09, or take '
-              'one typed in.'
+                'one typed in.'
           : 'Tags are being saved against $scope.\nVIN ${v.vin}\n'
-              'Type key ${v.typeKey}',
+                'Type key ${v.typeKey}',
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.directions_car_outlined,
-              size: 16, color: v == null ? p.muted : p.accent),
+          Icon(
+            Icons.directions_car_outlined,
+            size: 16,
+            color: v == null ? p.muted : p.accent,
+          ),
           const SizedBox(width: 6),
-          Text(v?.label ?? 'no VIN',
-              style: TextStyle(fontSize: 12.5, color: v == null ? p.muted : p.inkSoft)),
+          Text(
+            v?.label ?? 'no VIN',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: v == null ? p.muted : p.inkSoft,
+            ),
+          ),
         ],
       ),
     );
@@ -628,7 +732,10 @@ class _SnifferPageState extends State<SnifferPage> {
         children: [
           SizedBox(width: _idWidth, child: _headText('ID', p)),
           for (var i = 0; i < 8; i++)
-            SizedBox(width: _byteWidth, child: Center(child: _headText('$i', p))),
+            SizedBox(
+              width: _byteWidth,
+              child: Center(child: _headText('$i', p)),
+            ),
           const SizedBox(width: 12),
           Expanded(child: _headText('TAG', p)),
         ],
@@ -637,15 +744,15 @@ class _SnifferPageState extends State<SnifferPage> {
   }
 
   Widget _headText(String s, ScanPalette p) => Text(
-        s,
-        style: TextStyle(
-          fontFamily: kMono,
-          fontSize: 11,
-          letterSpacing: 0.8,
-          fontWeight: FontWeight.w700,
-          color: p.muted,
-        ),
-      );
+    s,
+    style: TextStyle(
+      fontFamily: kMono,
+      fontSize: 11,
+      letterSpacing: 0.8,
+      fontWeight: FontWeight.w700,
+      color: p.muted,
+    ),
+  );
 
   static const double _idWidth = 66;
   static const double _byteWidth = 34;
@@ -653,16 +760,17 @@ class _SnifferPageState extends State<SnifferPage> {
   // ID + eight byte columns + a tag column wide enough to read a label in.
   static const double _minGridWidth = _idWidth + 8 * _byteWidth + 12 + 180;
 
-  Widget _grid(ScanPalette p, List<FrameRow> rows) {
+  Widget _grid(ScanPalette p, List<GridRow> rows, DateTime now) {
     if (rows.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(40),
           child: Text(
-            _table.rowCount == 0
+            _table.idCount == 0
                 ? 'Listening. Rows appear as IDs turn up on the bus.'
-                : 'Every row is hidden by the noise filter.\n'
-                    'Press a control on the car, or restore them.',
+                : 'Every byte on the bus belongs to a behaviour you have '
+                      'switched off.\nPress a control on the car — anything that '
+                      'breaks its own pattern comes back on its own.',
             textAlign: TextAlign.center,
             style: TextStyle(color: p.muted, fontSize: 14),
           ),
@@ -670,33 +778,56 @@ class _SnifferPageState extends State<SnifferPage> {
       );
     }
 
-    final now = DateTime.now();
     return ListView.builder(
       itemCount: rows.length,
       itemBuilder: (context, i) => _row(p, rows[i], now, i.isOdd),
     );
   }
 
-  Widget _row(ScanPalette p, FrameRow row, DateTime now, bool striped) {
+  void _openDetail(int id) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => IdDetailPage(
+          table: _table,
+          id: id,
+          link: widget.link,
+          tags: widget.tags,
+        ),
+      ),
+    );
+  }
+
+  Widget _row(ScanPalette p, GridRow row, DateTime now, bool striped) {
     final tag = widget.tags.tagFor(_vehicle, row.id);
     final override = widget.tags.isOverride(_vehicle, row.id);
 
     return InkWell(
-      onTap: () => _editTag(row),
+      // The identifier is the link, and the whole row is its hit area. Naming
+      // and classifying both belong to the identifier rather than to one of its
+      // payload states, so they live on the page this opens.
+      onTap: () => _openDetail(row.id),
       child: Container(
-        color: striped ? p.surface : Colors.transparent,
+        color: row.forced
+            // Held on screen by a violation. Tinted, so a row that came back
+            // against the filters is not mistaken for one that was never gone.
+            ? p.warn.withValues(alpha: 0.10)
+            : striped
+            ? p.surface
+            : Colors.transparent,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
         child: Row(
           children: [
             SizedBox(
               width: _idWidth,
               child: Text(
-                SniffFrame(id: row.id, bytes: const []).idLabel,
+                canIdLabel(row.id),
                 style: TextStyle(
                   fontFamily: kMono,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: p.ink,
+                  color: p.accent,
+                  decoration: TextDecoration.underline,
+                  decorationColor: p.accent.withValues(alpha: 0.35),
                 ),
               ),
             ),
@@ -710,6 +841,22 @@ class _SnifferPageState extends State<SnifferPage> {
             Expanded(
               child: Row(
                 children: [
+                  if (row.collapsed > 1) ...[
+                    Tooltip(
+                      message:
+                          '${row.collapsed} payload states read the same '
+                          'once the hidden bytes are taken out.',
+                      child: Text(
+                        '×${row.collapsed}',
+                        style: TextStyle(
+                          fontFamily: kMono,
+                          fontSize: 11.5,
+                          color: p.muted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   if (tag != null)
                     Flexible(
                       child: Text(
@@ -723,9 +870,14 @@ class _SnifferPageState extends State<SnifferPage> {
                   if (override) ...[
                     const SizedBox(width: 6),
                     Tooltip(
-                      message: 'Saved against this VIN, overriding the shared '
+                      message:
+                          'Saved against this VIN, overriding the shared '
                           'vehicle-type library',
-                      child: Icon(Icons.push_pin_outlined, size: 12, color: p.muted),
+                      child: Icon(
+                        Icons.push_pin_outlined,
+                        size: 12,
+                        color: p.muted,
+                      ),
                     ),
                   ],
                 ],
@@ -737,14 +889,35 @@ class _SnifferPageState extends State<SnifferPage> {
     );
   }
 
-  /// One byte, lit green in proportion to how recently it moved.
+  /// One byte, in one of three states.
   ///
-  /// Per byte rather than per row: a row is eight columns wide, and knowing
-  /// *which* of them answered the pedal is most of the information.
-  Widget _byteCell(ScanPalette p, FrameRow row, int index, DateTime now) {
-    if (index >= row.bytes.length) return const SizedBox.shrink();
+  /// Lit green in proportion to how recently it moved, as before — per byte
+  /// rather than per row, because knowing *which* column answered the pedal is
+  /// most of the information.
+  ///
+  /// Dimmed to a dot when its behaviour is switched off. The value is removed
+  /// rather than greyed, because it is the removal that makes two rows read as
+  /// the same row and collapse; a byte you can still read is a byte still
+  /// telling rows apart.
+  ///
+  /// Amber when it is breaking its own classification. That is the moment the
+  /// whole screen exists for, and it outranks the filters — a byte in a hidden
+  /// class is shown anyway for as long as it is misbehaving.
+  Widget _byteCell(ScanPalette p, GridRow row, int index, DateTime now) {
+    if (index >= row.cells.length) return const SizedBox.shrink();
 
-    final changed = row.changedAt(index);
+    final value = row.cells[index];
+    if (value == null) {
+      return Center(
+        child: Text(
+          '·',
+          style: TextStyle(fontFamily: kMono, fontSize: 13, color: p.rule),
+        ),
+      );
+    }
+
+    final violated = row.violating.contains(index);
+    final changed = row.state.changedAt(index);
     var heat = 0.0;
     if (changed != null) {
       final age = now.difference(changed).inMilliseconds / fade.inMilliseconds;
@@ -755,114 +928,24 @@ class _SnifferPageState extends State<SnifferPage> {
       margin: const EdgeInsets.symmetric(horizontal: 1),
       padding: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        color: p.accent.withValues(alpha: 0.42 * heat),
+        color: violated
+            ? p.warn.withValues(alpha: 0.45)
+            : p.accent.withValues(alpha: 0.42 * heat),
         borderRadius: BorderRadius.circular(3),
       ),
       child: Center(
         child: Text(
-          row.bytes[index].toRadixString(16).toUpperCase().padLeft(2, '0'),
+          value.toRadixString(16).toUpperCase().padLeft(2, '0'),
           style: TextStyle(
             fontFamily: kMono,
             fontSize: 13,
             color: p.ink,
-            fontWeight: heat > 0.05 ? FontWeight.w700 : FontWeight.w400,
+            fontWeight: violated || heat > 0.05
+                ? FontWeight.w700
+                : FontWeight.w400,
           ),
         ),
       ),
     );
-  }
-
-  Future<void> _editTag(FrameRow row) async {
-    final vehicle = _vehicle;
-    if (vehicle == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Tags are saved against a vehicle. Set a VIN in Settings first — '
-            'read it from the car, or type it in.',
-          ),
-        ),
-      );
-      return;
-    }
-
-    final existing = widget.tags.tagFor(vehicle, row.id) ?? '';
-    final inherited = widget.tags.inheritedTag(vehicle, row.id);
-    final controller = TextEditingController(text: existing);
-    var scope = widget.tags.scope;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text('Tag ${SniffFrame(id: row.id, bytes: const []).idLabel}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'brakes, left indicator, …',
-                ),
-                onSubmitted: (_) => Navigator.of(ctx).pop(true),
-              ),
-              const SizedBox(height: 16),
-              // Both scopes are always offered, whatever the setting says.
-              // The setting picks the default; being able to correct one car
-              // without editing the shared library is the point of having two.
-              RadioGroup<TagScope>(
-                groupValue: scope,
-                onChanged: (v) => setLocal(() => scope = v ?? scope),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    RadioListTile<TagScope>(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: TagScope.vin,
-                      title: const Text('Just this car'),
-                      subtitle: Text(vehicle.vin,
-                          style: const TextStyle(fontFamily: kMono, fontSize: 11)),
-                    ),
-                    RadioListTile<TagScope>(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: TagScope.vehicleType,
-                      title: const Text('Every car of this type'),
-                      subtitle: Text(vehicle.typeKey,
-                          style: const TextStyle(fontFamily: kMono, fontSize: 11)),
-                    ),
-                  ],
-                ),
-              ),
-              if (inherited != null && scope == TagScope.vin)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Overrides the shared tag "$inherited", which stays as it is '
-                    'for every other car.',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Save')),
-          ],
-        ),
-      ),
-    );
-
-    final text = controller.text;
-    controller.dispose();
-    if (saved != true) return;
-    widget.tags.setTag(vehicle, row.id, text, at: scope);
   }
 }

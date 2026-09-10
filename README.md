@@ -640,22 +640,113 @@ than something left on. `canObdAcceptAll()` says so at the call site.
 
 ### The grid, on the Mac
 
-One row per CAN ID, in ID order, updated in place; eight fixed byte columns so a
-changing byte stays in the same place; the tag, if there is one. A changed byte
+Eight fixed byte columns so a changing byte stays in the same place, an ID that
+links to that identifier's own page, and the tag if there is one. A changed byte
 lights green and fades back over three seconds, **per byte rather than per row**,
 because knowing *which* column answered the pedal is most of the information.
 
-**The noise filter** is a manual toggle, and its asymmetry is the whole workflow
-rather than an oversight:
+**A row is one distinct payload an identifier has been seen holding**, not one
+row per identifier, and rows are in the arrival order of their first sighting.
+That sounds like more rows, and with nothing hidden it is. What it buys is what
+happens when a behaviour is switched off.
 
-- while it is on, any row whose payload moves is hidden, so the ambient chatter
-  drains away;
-- turning it **off does not bring them back** — that is the point. Now press the
-  brake pedal, and the only rows that appear or light up are the ones that
-  answered it. Restoring on the way out would drown the second half of the
-  sequence in the chatter the first half just removed;
-- nothing is discarded. Hidden rows keep updating in the background and
-  **Restore hidden** brings every one back with its current value.
+#### Per-byte classification
+
+The first version of this asked one question of a whole message — did anything
+move? — and on a real bus the answer is always yes, so it hid everything. Worse,
+it hid the interesting messages first: a lock-state heartbeat whose payload
+barely moves still carries a sequence counter, and the counter alone made the
+row look like chatter. Press unlock on the fob and the byte that answered had
+already been filtered away.
+
+So the question is asked of each byte position instead, independently, and the
+answers compose. Six classes, cascading, first match wins:
+
+| Class | Test |
+|---|---|
+| `constant` | one distinct value, ever |
+| `binary` | exactly two |
+| `counter` | steps by one and wraps at its own width |
+| `enumerated` | three to eight values — a gear position, a door state, a mode |
+| `checksum` | many values, and consecutive ones effectively independent |
+| `continuous` | many values, moving in small steps — something with inertia |
+
+Below six sightings a byte is `unclassified` and stays raw. Classifications are
+**revisable, never frozen**: a byte that looks binary over six frames can prove
+enumerated at frame forty, and a coolant temperature that sat on two values at
+idle becomes continuous once the engine warms.
+
+**Checksum against continuous is decided by step size, not by value range.** A
+sensor is physically constrained — a coolant temperature cannot jump from 0x12
+to 0xC8 and back between two frames — so its deltas cluster near zero however
+wide its range. A checksum has no such constraint, and two independent random
+bytes differ by `(n²−1)/3n` on average, which for `n = 256` is **85.33**. A
+running mean of the absolute delta separates them at 40, and nothing needs a
+histogram. The checksum is found wherever it sits rather than assumed to be the
+last byte, because it usually is and occasionally is not.
+
+Two places depart from the obvious reading, and each is here because the obvious
+way round produces a classifier that fails on a real car rather than on the
+bench:
+
+- **Counter is tested before enumerated.** A Honda powertrain counter is two
+  bits wide, so it takes four values, lands inside the enumerated band and would
+  never reach the counter test. A two-bit sequence counter on a heartbeat is
+  exactly what this feature was built to see through.
+- **A counter wraps to the lowest value it takes, not to zero.** Counters are
+  routinely packed into part of a byte whose remaining bits are a fixed
+  signature, so the byte runs `0xA0..0xAF` and wraps to `0xA0`. A zero-wrap rule
+  scores every wrap as a miss and the byte never classifies at all.
+
+And one rule comes from the transport rather than from the data: **a byte that
+has been seen once and has not moved for ten seconds is constant.** `Sniffer.h`
+sends a row only when its payload moves, so a wholly static identifier arrives
+exactly once — and would sit at `unclassified` for the whole session,
+unhideable, despite being the most settled thing on the bus.
+
+#### Class filters
+
+One chip per class, lit meaning shown, and **nothing is hidden until you hide
+it** — the opposite of the toggle it replaces, whose failure mode was draining
+away the row you were looking for.
+
+Switching a class off **blanks** every byte that holds it. That is the mechanism,
+not decoration: two payload states that differed only in a blanked byte now read
+identically, so they collapse into one row with a `×n` beside it. Blank enough
+and an identifier that never stops chattering folds to a single line; blank every
+byte it carries and the line has nothing left to say, so it goes. Turning the
+class back on un-collapses exactly what it merged — nothing was ever thrown away.
+
+**A byte that breaks its own established pattern is forced back on screen for
+three seconds whatever the chips say**, lit amber, and its row is pinned against
+ageing out. This is the part that makes the workflow reliable, because
+reclassification alone is not enough: a counter that skips is still a counter,
+and a constant that gains a second value becomes binary — which you may also
+have hidden. A `checksum` is the one class that cannot violate, having no
+pattern to break, and its tooltip says so.
+
+Payload states that have not recurred for 60 seconds drop out of the grid, so it
+describes what the bus is doing rather than what it used to do. Pinned ones never
+do.
+
+#### The per-identifier page
+
+The ID in the grid is a link. Behind it: every distinct payload that identifier
+has been seen holding, newest first, read as a diff so the column that moved is
+obvious — and **not** aged out, because this is where you go to study something
+the grid has moved on from.
+
+Each column header carries its classification as a dropdown, with `Auto` to hand
+it back. **A manual override sticks** — the classifier will not quietly take it
+back as frames arrive — and is marked as manual so nobody later mistakes a
+decision for an inference. Overrides are filed against the vehicle exactly as
+tags are, at both scopes and with the same precedence, and resolved *per byte*:
+a VIN-scoped correction to byte 6 does not discard what the vehicle-type library
+knows about bytes 0 to 5.
+
+Naming an identifier lives here too, rather than on the grid row. With several
+rows sharing an identifier, a tap on any one of them opening a rename dialogue
+for all of them was no longer honest about what it was editing.
 
 **Tags** are per vehicle and survive between sessions, in
 `tags.json` in the app support directory. Two scopes and a precedence:
@@ -699,31 +790,39 @@ message that answered the pedal. Neither follower can test that: they speak only
 when spoken to, and the grid's whole problem is traffic nobody asked for. A car
 can test it, at 3am, on a driveway, once.
 
-So `follower1` is a fake vehicle as well as a mock ECU. Fifty identifiers on
-their own intervals, phase-staggered, in five categories chosen because each one
-lands differently on the filter:
+So `follower1` is a fake vehicle as well as a mock ECU. Fifty-two identifiers on
+their own intervals, phase-staggered, in seven categories chosen because each one
+lands differently on the grid:
 
 | Category | IDs | What it proves |
 |---|---|---|
-| static | 10 | must **survive** the filter. If one vanishes, the filter is broken |
+| static | 10 | must **survive** the filters. If one vanishes, something is broken |
 | slow | 11 | steps every 3 s — not chatter, but it will eventually be hidden |
-| fast | 20 | every byte, every frame. All twenty must drain away |
-| counter | 3 | the **blind spot**: frozen payload, rolling counter, never looks idle |
+| fast | 14 | every byte, every frame, unrelated to the last. All fourteen must drain away |
+| smooth | 6 | bytes 0–3 sweep, 4–7 frozen. **Continuous against checksum**: the two are told apart by step size, and a bench of pure noise could not test that |
+| counter | 3 | frozen payload, rolling counter, never looks idle — the old filter's blind spot, kept to prove the classifier sees through it |
+| heart | 2 | **four behaviours in one frame**: sweep, rolling code, constants, counter, checksum. The case a message-level verdict cannot describe |
 | event | 5 | rows that arrive between 1.4 s and 7.2 s in, long after the session opened |
 | brake | 1 | the headline case |
 
+The counter and heartbeat identifiers transmit at 1.2–2.6 s where a real one runs
+at 50 Hz, and that is a bench compromise rather than realism: the leader hands a
+busy identifier a line about every 500 ms, so a counter faster than that reaches
+the app having advanced by twenty-odd and cannot be recognised as one at all. See
+the weaknesses section — the compromise does not travel to a car.
+
 Everything is driven from one PROGMEM table — id, DLC, period, behaviour — so
-adding a message is one row. That table is 1050 bytes, and putting it in flash
+adding a message is one row. That table is 1092 bytes, and putting it in flash
 rather than RAM is not a flourish: built both ways for `arduino:avr:nano`, the
 generator alone is 830 bytes of SRAM (40%) against 1880 (91%, leaving 168 bytes
-of stack). With the ECU folded in beside it, the whole sketch measures **1105
-bytes of SRAM (53%), 943 left for stack**, and 17,116 bytes of flash (55%).
+of stack). With the ECU folded in beside it, the whole sketch measures **1157
+bytes of SRAM (56%), 891 left for stack**, and 18,848 bytes of flash (61%).
 
 **The load is computed from the table, not written down.** A standard 11-bit
 frame is 47 + 8·DLC bits including the 3-bit intermission — 111 bits at DLC 8, so
 222 µs at 500 kbit/s — and worst-case stuffing adds ⌊(33 + 8·DLC)/4⌋, taking it
-to 135 bits and 270 µs. The table offers **832 frames/s**, which is **18.3%** of
-the bus unstuffed and **22.2%** at the stuffing worst case. `dump` prints those
+to 135 bits and 270 µs. The table offers **755 frames/s**, which is **16.6%** of
+the bus unstuffed and **20.2%** at the stuffing worst case. `dump` prints those
 figures by summing the table, so editing a period cannot leave the number lying.
 
 **The brake is the point.** `0x224` goes out every 10 ms whether or not the pedal
@@ -752,8 +851,8 @@ of the sniffer grid there is.
 
 `0x511` is deliberately **not** in the PROGMEM table and deliberately **not**
 `0x510`. Not in the table because the table's contract is *id, DLC, period,
-behaviour* and a button has no period — keeping it out is what leaves the fifty
-ids, the 832 frames/s and the 18.3% all true. Not `0x510` because that row's
+behaviour* and a button has no period — keeping it out is what leaves the
+fifty-two ids, the 755 frames/s and the 16.6% all true. Not `0x510` because that row's
 byte 0 walks `1<<(seq&7)`, which takes the values `0x01` and `0x02` on its own:
 sharing the identifier would put phantom fob presses on the bus every seven
 seconds and make *did my button work?* unanswerable. `fob lock` / `fob unlock`
@@ -801,7 +900,7 @@ the bus at all, ACK included. The generator plus a passive leader is therefore a
 bus with no acknowledger: every frame fails, the transmit error counter climbs,
 and the node goes error-passive and then bus-off having put *nothing* on the
 wire. Acknowledgement is generated by the protocol engine before acceptance
-filtering, so follower2 acknowledges all fifty identifiers while its own filters
+filtering, so follower2 acknowledges all fifty-two identifiers while its own filters
 keep it silent about every one of them.
 
 `mode write` on the leader works too, and costs you the passive default the whole
@@ -843,14 +942,45 @@ sniffer story is built on. A third node is the better answer.
   plugged into" is only automatic once you have allowed transmission at least
   once for that car.
 - **The bench vehicle's identifiers are invented, and only its *shapes* are
-  real.** The period distribution, the counter-plus-checksum form, the DLC
-  variety and the Toyota checksum are drawn from real buses; `0x0A0` meaning a
-  front-left wheel speed is not. This matters more than it looks, because the
+  real.** The period distribution, the counter-plus-checksum form, the sweep
+  rates, the DLC variety and the Toyota checksum are drawn from real buses;
+  `0x0A0` meaning a front-left wheel speed is not. This matters more than it looks, because the
   VIN is a genuine Subaru pattern with a valid check digit: tag a row here and
   the app will file it under `4S4BSBNCG`, where it will be wrong and shared with
   every real car of that type. Tag the bench vehicle under a VIN you will not meet.
+- **The rate limits break counter detection on a real car, and the bench cannot
+  show it.** This is the sharpest limitation of the classifier and it is a
+  property of the link, not of the maths. With a couple of dozen identifiers
+  permanently dirty, the round robin hands each one a line roughly every 500 ms;
+  a Honda powertrain counter transmits at 50–100 Hz, so between two lines the
+  app receives it has advanced by twenty-odd and wrapped somewhere in the
+  middle. It will classify as `checksum` or `enumerated`, never as `counter`.
+  The bench counters were slowed to 1.2–2 s so the class is exercised at all,
+  and that fix does not travel to a car. **The drop-in:** `Sniffer.h` already
+  counts collapsed repeats in `e.hits`. Emit it as a trailing field and the app
+  can test `v == (previous + hits) % width` instead of `previous + 1`, which
+  works at any bus rate. It costs a wire-format change, a `SniffEvent.parse`
+  change and a column in the capture CSV, which is why it has not been done yet.
+- **The low byte of a 16-bit signal reads as a checksum.** Honda encodes RPM,
+  wheel speeds and steering angle as 12–16 bit big-endian values; the low byte
+  cycles the full range constantly, so its mean absolute delta approaches 85 and
+  the checksum test claims it. The fix, if it becomes annoying, is to treat
+  `(b[i] << 8 | b[i+1])` as a 16-bit word and ask whether *that* moves smoothly.
+- **Honda packs the counter and the checksum into the same byte** — two bits of
+  counter and four of checksum in the last byte of a powertrain frame. A
+  per-byte classifier cannot separate them and will report `checksum` for the
+  pair. Sub-byte classification is the real answer and is not built.
+- **An additive checksum over a frozen payload is not random.** It moves by
+  exactly the same +1 as the counter it protects, so it classifies as a
+  `counter`. That is not a bug in the classifier — it is a true description of
+  what the byte does — but it means a frame has to carry something genuinely
+  moving before its checksum looks like one. `0x1A0` on the bench demonstrates
+  the failure and `0x1B0` demonstrates the fix.
+- **A `checksum` byte can never bring its own row back.** Having no pattern, it
+  cannot violate one, so a frame whose only reaction to a control is its
+  checksum stays hidden while that class is off. The chip's tooltip says so.
 - **It cannot saturate the bus, so the sniffer's drop behaviour is untested
-  here.** The table offers 18.3–22.2%, deliberately: it is ambient traffic, not
+  here.** The table offers 16.6–20.2%, deliberately: it is ambient traffic, not
   a stress test. One classic Nano transmitting one frame per loop pass is not
   the instrument for reproducing a bus at half load, and the two-receive-buffer
   overflow the sniffer is documented to suffer needs one.
@@ -950,14 +1080,18 @@ the core the board is built with.
   *write count*, not just the flag, because a toggle that rewrites the same
   value burns flash on every fob press), and the power-cut-between-stages case
   that the whole feature exists for.
-- **simulator** -- the bench vehicle simulator inside follower1, and specifically the premises
-  the noise filter is judged against: that a static frame is bit-for-bit
+- **simulator** -- the bench vehicle simulator inside follower1, and specifically
+  the premises the grid is judged against: that a static frame is bit-for-bit
   identical on every one of six seconds of transmissions, that the brake frame
   is equally steady across the whole ADC deadband and byte 0 is a hard zero,
-  that a rolling-counter frame is *never* identical twice, that no millisecond
-  carries more than four frames, and that the event rows turn up late. The
-  checksum and the VIN check digit are recomputed independently rather than
-  read back from the sketch that produced them.
+  that a rolling-counter frame is *never* identical twice and wraps rather than
+  sticking, that no millisecond carries more than four frames, and that the
+  event rows turn up late. Thirty seconds of bus on top of that, for the
+  fixtures the classifier is measured by: that a swept byte averages under 40
+  counts between deliveries against the 85 two random bytes would, and that one
+  heartbeat frame really does carry a sweep, four constants, a counter and a
+  checksum that jumps. The checksum and the VIN check digit are recomputed
+  independently rather than read back from the sketch that produced them.
 - **integration** -- the three real sketches compiled unmodified and run
   against each other on a simulated bus, exchanging actual transactions. It now
   opens by proving the node boots passive: a `scan` puts nothing on the wire,
@@ -972,9 +1106,14 @@ the core the board is built with.
   debounce rather than the pin, so the accessory dot does not blink off every
   time the engine cranks.
 
-The app's own tests cover the pieces a screen would only hide: what counts as a
-change, what the noise filter does to a row and what "recoverable" means, VIN
-decoding and the two tag scopes, the state packet at all three of its lengths,
+The app's own tests cover the pieces a screen would only hide: the six-way
+classification cascade one branch at a time — including a counter packed under a
+fixed signature, a two-bit counter that must not be read as an enumeration, and
+an override that survives two hundred contradicting frames; the collapsing
+rule, asserted byte for byte against the worked example the feature was specified
+from; that seeking a replay lands on exactly the grid that playing to the same
+point produces, which is what the event timestamps on `ReplaySink` are for; VIN
+decoding and the two tag scopes; the state packet at all three of its lengths;
 and both status badges — including that each draws nothing rather than a
 confident zero for a field its packet was too short to carry.
 

@@ -244,7 +244,7 @@ int main() {
      percentage nobody reads.
   */
   printf("\nthe message table\n");
-  ok(sim::MSG_COUNT == 50, "fifty message ids, as specified");
+  ok(sim::MSG_COUNT == 52, "fifty-two message ids");
 
   std::set<uint32_t> unique;
   bool dlcSane = true, periodSane = true;
@@ -260,7 +260,12 @@ int main() {
 
   ok(idsOfKind(sim::KStatic).size()  == 10, "ten static ids");
   ok(idsOfKind(sim::KSlow).size()    == 11, "eleven slow-changing ids");
-  ok(idsOfKind(sim::KFast).size()    == 20, "twenty fast-changing ids");
+  ok(idsOfKind(sim::KFast).size()    == 14, "fourteen fast-changing ids");
+  ok(idsOfKind(sim::KSmooth).size()  ==  6,
+     "six sweeping ids -- what tells a sensor from a checksum is step size, and "
+     "a bench of pure noise could not test that");
+  ok(idsOfKind(sim::KHeartbeat).size() == 2,
+     "two heartbeats, each carrying four behaviours in one frame");
   ok(idsOfKind(sim::KCounter).size() ==  3, "three rolling-counter ids, inside the 2-4 asked for");
   ok(idsOfKind(sim::KEvent).size()   ==  5, "five intermittent ids");
   ok(idsOfKind(sim::KBrake).size()   ==  1, "exactly one brake frame");
@@ -271,12 +276,12 @@ int main() {
      "the DLCs vary, so a grid that assumed eight bytes cannot pass here");
 
   printf("\nthe load the table offers\n");
-  ok(sim::offeredMilliHz() == 832015UL,
-     "832 frames/s offered -- change a period and this is the assertion that says so");
+  ok(sim::offeredMilliHz() == 755071UL,
+     "755 frames/s offered -- change a period and this is the assertion that says so");
   // 111 bits for a DLC-8 frame at 2 us a bit, up to 135 with worst-case stuffing.
-  ok(sim::loadPerMille(false) == 183, "18.3% of a 500 kbit/s bus with no stuff bits");
-  ok(sim::loadPerMille(true)  == 222, "22.2% at the stuffing worst case");
-  ok(banner.find("832 frames/s") != std::string::npos,
+  ok(sim::loadPerMille(false) == 166, "16.6% of a 500 kbit/s bus with no stuff bits");
+  ok(sim::loadPerMille(true)  == 202, "20.2% at the stuffing worst case");
+  ok(banner.find("755 frames/s") != std::string::npos,
      "and `dump` prints the computed figure rather than a written-down one");
 
   printf("\nthe message map, from `dump`\n");
@@ -285,7 +290,7 @@ int main() {
   bool allNamed = true;
   for (uint8_t i = 0; i < sim::MSG_COUNT; i++)
     if (banner.find(defAt(i).name) == std::string::npos) allNamed = false;
-  ok(allNamed, "all fifty messages appear in the map, so the mapping is knowable while testing");
+  ok(allNamed, "every message appears in the map, so the mapping is knowable while testing");
   ok(bootLog.find("ECM ready") != std::string::npos,
      "and the boot line still identifies the node as the ECM it also is");
 
@@ -347,7 +352,11 @@ int main() {
   printf("\nrolling counter + checksum: the filter's blind spot, reproduced on purpose\n");
   {
     auto v = framesOf(0x1A0);
-    ok(v.size() >= 100, "ABS_COUNTED was sent at 50 Hz");
+    // Four frames in six seconds, not three hundred. The period is 1200 ms so
+    // that the board's sniffer, which hands a busy identifier a line about
+    // every 500 ms, passes every one of them through and the app sees a counter
+    // stepping by one rather than by twenty-odd. See the table.
+    ok(v.size() >= 4, "ABS_COUNTED was sent, slowly enough to survive the feed");
     ok(countChanges(v) == v.size() - 1,
        "no two consecutive frames are ever identical, even though nothing is happening");
 
@@ -372,8 +381,8 @@ int main() {
     }
     ok(headFrozen, "bytes 0-5 and the top of byte 6 never move");
     ok(steps, "the counter nibble increments on every single frame");
-    ok(wraps, "and wraps 15 -> 0 rather than sticking");
     ok(sums, "the checksum matches an independent recomputation of the Toyota form");
+    (void)wraps;                            // asserted below, over a longer run
   }
 
   printf("\nevent rows turn up late\n");
@@ -395,6 +404,106 @@ int main() {
     ok(!heartbeat.empty() && heartbeat[0]->at >= t0 + 7000,
        "arriving only past seven seconds -- a row the grid meets long after the session opened");
   }
+
+  /*
+     Half a minute of bus: long enough for a nibble counter at 1200 ms to go all
+     the way round, which six seconds is not.
+
+     Everything the per-byte classifier is measured by lives in here.  The point
+     of each fixture is that the *columns of one frame* disagree with each
+     other -- a message-level filter has one verdict to give and is wrong about
+     most of the row whichever way it gives it.
+  */
+  printf("\nthirty seconds: what the per-byte classifier is measured by\n");
+  captured.clear(); byId.clear();
+  run(30000);
+  {
+    auto v = framesOf(0x1A0);
+    bool wraps = false, steps = true;
+    for (size_t i = 1; i < v.size(); i++) {
+      uint8_t prev = v[i - 1]->d[6] & 0x0F;
+      uint8_t cur  = v[i]->d[6] & 0x0F;
+      if (cur != ((prev + 1) & 0x0F)) steps = false;
+      if (prev == 0x0F && cur == 0x00) wraps = true;
+    }
+    ok(v.size() >= 20, "ABS_COUNTED went round at least once");
+    ok(steps, "stepping by one throughout");
+    ok(wraps, "and wrapping 15 -> 0 rather than sticking");
+  }
+
+  printf("\nsweeping sensors move in small steps, not in jumps\n");
+  {
+    // The discriminator between a sensor and a checksum is step size, not value
+    // range: a wheel speed has inertia behind it and a checksum has nothing.
+    // 85 is what two independent random bytes average; a swept byte must come
+    // nowhere near it even sampled as sparsely as the feed delivers.
+    bool smoothEnough = true, wideEnough = true, tailFrozen = true;
+    for (uint32_t id : idsOfKind(sim::KSmooth)) {
+      auto v = framesOf(id);
+      if (v.size() < 100) { smoothEnough = false; continue; }
+
+      for (uint8_t b = 0; b < 4; b++) {
+        uint32_t sum = 0, pairs = 0;
+        std::set<uint8_t> seen;
+        // Every twenty-fifth frame, which is about how sparsely the sniffer
+        // feed delivers a busy identifier to the app.
+        for (size_t i = 25; i < v.size(); i += 25) {
+          sum += (uint32_t)abs((int)v[i]->d[b] - (int)v[i - 25]->d[b]);
+          pairs++;
+          seen.insert(v[i]->d[b]);
+        }
+        if (pairs == 0 || sum / pairs >= 40) smoothEnough = false;
+        if (seen.size() <= 8) wideEnough = false;
+      }
+      for (auto *f : v)
+        if (memcmp(f->d + 4, v[0]->d + 4, 4) != 0) tailFrozen = false;
+    }
+    ok(smoothEnough,
+       "each swept byte averages under 40 counts between deliveries, against the "
+       "85 two random bytes would");
+    ok(wideEnough, "while still taking far more than a handful of values");
+    ok(tailFrozen, "and bytes 4-7 of those frames never move at all");
+  }
+
+  printf("\nthe heartbeat carries four behaviours in one frame\n");
+  {
+    auto v = framesOf(0x1B0);
+    ok(v.size() >= 15, "LOCK_STATE was sent every 1400 ms");
+
+    bool midFrozen = true, steps = true, sums = true;
+    uint32_t codeSum = 0, sumSum = 0, pairs = 0;
+    std::set<uint8_t> slowValues;
+    for (size_t i = 0; i < v.size(); i++) {
+      const Frame8 *f = v[i];
+      if (memcmp(f->d + 2, v[0]->d + 2, 4) != 0) midFrozen = false;
+      slowValues.insert(f->d[0]);
+      if (i > 0) {
+        uint8_t prev = v[i - 1]->d[6] & 0x0F;
+        if ((f->d[6] & 0x0F) != ((prev + 1) & 0x0F)) steps = false;
+        codeSum += (uint32_t)abs((int)f->d[1] - (int)v[i - 1]->d[1]);
+        sumSum  += (uint32_t)abs((int)f->d[7] - (int)v[i - 1]->d[7]);
+        pairs++;
+      }
+      uint8_t want = (uint8_t)(0x1B0 & 0xFF) + (uint8_t)(0x1B0 >> 8) + f->dlc;
+      for (uint8_t b = 0; b + 1 < f->dlc; b++) want += f->d[b];
+      if (f->d[7] != want) sums = false;
+    }
+
+    ok(slowValues.size() >= 3, "byte 0 sweeps -- continuous");
+    ok(midFrozen, "bytes 2-5 never move -- constant");
+    ok(steps, "byte 6's low nibble steps by one -- counter");
+    ok(sums, "byte 7 is a genuine Toyota checksum of the rest");
+    ok(pairs > 0 && codeSum / pairs > 40,
+       "byte 1's rolling code jumps the way a random byte does");
+    ok(pairs > 0 && sumSum / pairs > 40,
+       "and so, because of it, does the checksum -- which is the whole reason "
+       "the rolling code is in this frame. Over a frozen payload an additive "
+       "checksum tracks the counter by exactly one and reads as a counter, "
+       "which is what 0x1A0 does.");
+  }
+
+  captured.clear(); byId.clear();
+  run(6000);
 
   /*
      The headline test case.  Everything above is scaffolding for this.

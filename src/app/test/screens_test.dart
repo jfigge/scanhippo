@@ -45,25 +45,30 @@ void main() {
     await tester.pump();
 
     expect(find.text('CAN sniffer'), findsOneWidget);
-    expect(find.text('Hide changing messages'), findsOneWidget);
+    // One filter chip per behaviour, all showing: nothing is hidden until the
+    // user hides it.
+    expect(find.textContaining('constant'), findsOneWidget);
+    expect(find.textContaining('checksum'), findsOneWidget);
+    expect(find.textContaining('unclassified'), findsOneWidget);
     expect(find.textContaining('Rows appear as IDs turn up'), findsOneWidget);
     // No VIN has been read and none was stored, which must not throw — the
     // grid is usable before the car has been identified.
     expect(find.text('no VIN'), findsOneWidget);
   });
 
-  testWidgets('restoring hidden rows is offered only when there are some',
+  testWidgets('showing all classes is offered only when some are hidden',
       (tester) async {
     await tester.pumpWidget(_host(SnifferPage(link: link, tags: tags)));
     await tester.pump();
 
     final button = tester.widget<TextButton>(
       find.ancestor(
-        of: find.text('Restore hidden'),
+        of: find.text('Show all'),
         matching: find.byType(TextButton),
       ),
     );
-    expect(button.onPressed, isNull);
+    expect(button.onPressed, isNull,
+        reason: 'nothing is hidden by default, so there is nothing to undo');
   });
 
   testWidgets('the grid survives a window narrower than its columns',

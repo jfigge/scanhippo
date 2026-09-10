@@ -52,6 +52,18 @@ class SniffReset extends SniffEvent {
   const SniffReset();
 }
 
+/// Standard identifiers are three hex digits; an extended one simply runs
+/// longer rather than being padded to eight, so the common case stays narrow in
+/// a column whose whole job is being scannable.
+///
+/// Free-standing as well as a getter on [SniffFrame], because the grid, the tag
+/// library and the capture file all need to write an identifier they are
+/// holding as a bare `int`, and building a throwaway frame to ask it was always
+/// a workaround.
+String canIdLabel(int id) => id <= 0x7FF
+    ? id.toRadixString(16).toUpperCase().padLeft(3, '0')
+    : id.toRadixString(16).toUpperCase().padLeft(8, '0');
+
 /// The current contents of one CAN ID.
 class SniffFrame extends SniffEvent {
   const SniffFrame({required this.id, required this.bytes});
@@ -59,10 +71,5 @@ class SniffFrame extends SniffEvent {
   final int id;
   final List<int> bytes;
 
-  /// Standard identifiers are three hex digits; an extended one simply runs
-  /// longer rather than being padded to eight, so the common case stays narrow
-  /// in a column whose whole job is being scannable.
-  String get idLabel =>
-      id <= 0x7FF ? id.toRadixString(16).toUpperCase().padLeft(3, '0')
-                  : id.toRadixString(16).toUpperCase().padLeft(8, '0');
+  String get idLabel => canIdLabel(id);
 }
