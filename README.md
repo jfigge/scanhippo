@@ -268,6 +268,8 @@ the same arrangement Roll Hippo and Maze Hippo have. The page is written here,
 under `website/`, and copied across by:
 
     make site        # rsync website/ -> ../../../js/projects/hippoherd/website/scanhippo/
+                     # then run hippoherd's generator, which fills the page's
+                     # changelog and previous/next slots above its footer
 
 That is the only direction the copy ever goes. hippoherd's generator skips
 that one directory rather than overwriting it (`externalSite` in its
@@ -278,6 +280,11 @@ hippoherd afterwards; its Pages workflow deploys.
 The page is the story above, told for a reader who has not seen this file:
 the repair, the wiring, what the A side exposes, and links to the sketches.
 It deliberately offers nothing to download.
+
+Each change gets a line in `CHANGELOG.md`, under Unreleased, in the commit that
+makes it; `make release` turns Unreleased into the version's section (the
+standalone iOS build that used to be `make release` is now `make ios-release`).
+hippoherd.com shows the changelog under "What's changed".
 
 ## Setup
 
@@ -298,6 +305,7 @@ leader's serial monitor at 115200 and type `help`.
 
     make debug      # run on an attached device, tethered to this Mac
     make install    # put a standalone release build on the phone
+    make release VERSION=x.y.z   # CHANGELOG.md + pubspec version, commit, tag, push
     make apk        # standalone Android build, for sideloading
     make icon       # redraw the app icon into the platform catalogues
 
